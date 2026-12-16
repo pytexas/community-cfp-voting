@@ -1,3 +1,9 @@
+# Project specific
+data/*
+.ai-sessions/*
+!.ai-sessions/decisions.md
+commit-msg.md
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
