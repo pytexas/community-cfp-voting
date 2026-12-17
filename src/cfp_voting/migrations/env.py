@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from alembic import context
 
+from cfp_voting.dashboard import models as dashboard_models  # noqa: F401  (registers the tables)
 from cfp_voting.database import Base, create_database_engine
 from cfp_voting.settings import Settings
 from cfp_voting.voting import models  # noqa: F401  (importing registers the tables on Base.metadata)

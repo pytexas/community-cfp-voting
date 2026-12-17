@@ -39,8 +39,8 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 
 - [x] Step 1: Calculate the results
 - [x] Step 2: Build the dashboard
-- [ ] Step 3: Group similar talks
-- [ ] Step 4: Export the results as CSV
+- [x] Step 3: Group similar talks
+- [x] Step 4: Export the results as CSV
 
 ## Section 7: PDF Report
 

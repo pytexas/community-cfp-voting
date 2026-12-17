@@ -12,16 +12,18 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import StatementError
+from sqlalchemy.orm import Session
 
+from cfp_voting.dashboard.models import TalkGroup, TalkGroupMember
 from cfp_voting.database import Base, create_database_engine
-from cfp_voting.voting.models import Voter
+from cfp_voting.voting.models import CardKind, Vote, Voter, VoteValue
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from sqlalchemy.orm import Session, sessionmaker
+    from sqlalchemy.orm import sessionmaker
 
     from tests.conftest import Clock
 
@@ -147,3 +149,85 @@ class TestMigrations:
         finally:
             migrated_engine.dispose()
         assert differences == []
+
+    def test_the_group_migration_downgrades_to_the_voting_tables_and_upgrades_again(self, tmp_path: Path) -> None:
+        """Downgrading 0002 drops only the group tables, and upgrading builds them again."""
+        database_path = tmp_path / "migrated.sqlite3"
+        alembic_config = Config(str(REPO_ROOT / "alembic.ini"))
+        alembic_config.set_main_option("sqlalchemy.url", f"sqlite:///{database_path}")
+
+        def table_names() -> set[str]:
+            """List the tables the file holds now.
+
+            Returns:
+                The table names, including alembic's own.
+            """
+            checked_engine = create_database_engine(database_path)
+            try:
+                return set(inspect(checked_engine).get_table_names())
+            finally:
+                checked_engine.dispose()
+
+        command.upgrade(alembic_config, "head")
+        assert {"talk_groups", "talk_group_members"} <= table_names()
+
+        command.downgrade(alembic_config, "0001")
+        assert table_names() == {"alembic_version", "voters", "votes"}
+
+        command.upgrade(alembic_config, "head")
+        assert {"talk_groups", "talk_group_members"} <= table_names()
+
+    def test_the_group_migration_keeps_voters_and_votes_through_a_downgrade_and_upgrade(self, tmp_path: Path) -> None:
+        """Voters and votes saved before 0002 survive it, and a group saved after it goes with the downgrade."""
+        database_path = tmp_path / "migrated.sqlite3"
+        alembic_config = Config(str(REPO_ROOT / "alembic.ini"))
+        alembic_config.set_main_option("sqlalchemy.url", f"sqlite:///{database_path}")
+        moment = datetime(2027, 3, 2, tzinfo=UTC)
+        command.upgrade(alembic_config, "0001")
+        migrated_engine = create_database_engine(database_path)
+        try:
+            with Session(migrated_engine) as session:
+                voter = Voter(token_hash="a" * 64, card_order=["ZQ-001"], created_at=moment, last_seen_at=moment)
+                session.add(voter)
+                session.flush()
+                session.add(
+                    Vote(
+                        voter_id=voter.id,
+                        card_kind=CardKind.TALK,
+                        card_id="ZQ-001",
+                        value=VoteValue.YES,
+                        created_at=moment,
+                        updated_at=moment,
+                    )
+                )
+                session.commit()
+
+            def rows() -> list[tuple[object, ...]]:
+                """Read every column of every voter and vote in the file now.
+
+                Returns:
+                    One tuple per row, voters first, so any changed value shows up in a comparison.
+                """
+                with Session(migrated_engine) as reader:
+                    voters = reader.execute(select(*Voter.__table__.c).order_by(Voter.id))
+                    votes = reader.execute(select(*Vote.__table__.c).order_by(Vote.id))
+                    return [tuple(row) for row in [*voters, *votes]]
+
+            before = rows()
+            assert len(before) == 2
+
+            command.upgrade(alembic_config, "head")
+            with Session(migrated_engine) as session:
+                session.add(TalkGroup(name="Pair", members=[TalkGroupMember(talk_code="ZQ-001")]))
+                session.commit()
+            assert rows() == before
+
+            command.downgrade(alembic_config, "0001")
+            assert rows() == before
+
+            command.upgrade(alembic_config, "head")
+            assert rows() == before
+            with Session(migrated_engine) as session:
+                assert session.scalar(select(func.count()).select_from(TalkGroup)) == 0
+        finally:
+            migrated_engine.dispose()

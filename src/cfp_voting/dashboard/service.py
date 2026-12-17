@@ -34,6 +34,20 @@ class Direction(StrEnum):
     DESC = "desc"
 
 
+class DashboardView(BaseModel):
+    """The choices a dashboard address holds, which every change keeps.
+
+    Attributes:
+        sort: The column to sort the talks by.
+        direction: Which way to sort them.
+        include_flagged: Whether flagged voters are counted.
+    """
+
+    sort: SortColumn = SortColumn.RANK
+    direction: Direction = Direction.ASC
+    include_flagged: bool = False
+
+
 LABELS = {
     SortColumn.RANK: "Rank",
     SortColumn.CODE: "Code",
@@ -46,6 +60,11 @@ LABELS = {
 }
 
 FLAG_LABELS = {FlagReason.SHARED_IP: "Shared address", FlagReason.SPEED: "Too fast"}
+
+# The numbers a group shows for each talk, as a heading and the TalkResult field.
+GROUP_ROWS = [
+    (LABELS[column], column.value) for column in SortColumn if column not in {SortColumn.CODE, SortColumn.TITLE}
+]
 
 # The first click on a count or the share shows the biggest first. Rank, code, and title start at the top.
 TEXT_COLUMNS = {SortColumn.RANK, SortColumn.CODE, SortColumn.TITLE}
@@ -92,6 +111,23 @@ def sort_talks(talks: list[TalkResult], column: SortColumn, direction: Direction
     return sorted(talks, key=SORT_KEYS[column], reverse=direction is Direction.DESC)
 
 
+def view_query(column: SortColumn, direction: Direction, include_flagged: bool) -> str:
+    """Build the query string that holds the sort and the flagged switch.
+
+    Args:
+        column: The column to sort by.
+        direction: Which way to sort it.
+        include_flagged: Whether the view includes flagged voters.
+
+    Returns:
+        The query string without a question mark. include_flagged is there only when it is true.
+    """
+    query = {"sort": column.value, "direction": direction.value}
+    if include_flagged:
+        query["include_flagged"] = "true"
+    return urlencode(query)
+
+
 def dashboard_url(column: SortColumn, direction: Direction, include_flagged: bool) -> str:
     """Build a link to the dashboard.
 
@@ -103,10 +139,7 @@ def dashboard_url(column: SortColumn, direction: Direction, include_flagged: boo
     Returns:
         A path with a query string. include_flagged is there only when it is true.
     """
-    query = {"sort": column.value, "direction": direction.value}
-    if include_flagged:
-        query["include_flagged"] = "true"
-    return f"/dashboard?{urlencode(query)}"
+    return f"/dashboard?{view_query(column, direction, include_flagged)}"
 
 
 def column_headers(column: SortColumn, direction: Direction, include_flagged: bool) -> list[ColumnHeader]:

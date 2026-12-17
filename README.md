@@ -54,6 +54,26 @@ After that it gets 429 with `Retry-After`, even for the right password, so the l
 Requests with no password do not count.
 The dashboard works before voting opens and after it closes, never sets a cookie, and answers with `Cache-Control: no-store`.
 
+### Groups
+
+The Groups of Similar Talks section puts talks next to each other with their results, one column per talk in rank order.
+Make a group with a name of up to 80 characters and at least two talks from the checkbox list.
+A talk already in a group shows that group's name, and a talk can be in only one group.
+Each group has an edit form for its name and talks, and a button that deletes it.
+A group changes no vote and no rank, and it follows the flagged switch like the table.
+A withdrawn talk is hidden on the page and stays in its group, so it is back if the talk returns to `talks.json`.
+Every change is a form post that needs the password and a request from the site itself, and it returns to the same sort and flagged choice.
+A refused change shows its message and what you typed, and saves nothing.
+
+### CSV
+
+`GET /dashboard/results.csv` downloads the results table, with `?include_flagged=true` to include flagged voters.
+The columns are `rank`, `code`, `title`, `cant_miss_it`, `would_go`, `not_for_me`, `skipped`, `share`, and `score`, one row per active talk in rank order whatever sort the page has.
+`share` is the share who would go from 0 to 1, empty for a talk with no votes, and `score` is the Wilson value that sets the rank, both with four decimals.
+Match the rows to committee scores by `code`.
+A code or title that starts with `=`, `+`, `-`, `@`, or with a space, tab, line break, or invisible character gets a leading apostrophe, so a spreadsheet reads it as text.
+The file is UTF-8 with a byte order mark so Excel shows accents correctly, and its name carries the date in US Central time.
+
 ## Browser Tests
 
 The tests in `tests/browser/` drive the real app in headless Chromium on a 390 by 844 touch screen.

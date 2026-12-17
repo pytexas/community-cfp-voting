@@ -3,6 +3,8 @@
 import base64
 from html.parser import HTMLParser
 
+from pydantic import BaseModel
+
 
 def basic_auth(password: str, username: str = "organizer") -> dict[str, str]:
     """Build the header a browser sends after the password prompt.
@@ -89,3 +91,97 @@ def table_rows(html: str, table_id: str) -> list[list[str]]:
     parser = TableRows(table_id)
     parser.feed(html)
     return parser.rows
+
+
+class Checkbox(BaseModel):
+    """One checkbox from a form, with the text of its label.
+
+    Attributes:
+        value: The checkbox's value attribute.
+        checked: Whether the checkbox starts checked.
+        label: The visible text inside the label that wraps the checkbox.
+    """
+
+    value: str
+    checked: bool
+    label: str
+
+
+class FormParts(HTMLParser):
+    """Collect the checkboxes and text inputs of one form.
+
+    Attributes:
+        checkboxes: Each checkbox in the form, in page order.
+        values: The value attribute of each text input, by input name.
+    """
+
+    def __init__(self, form_id: str) -> None:
+        """Start looking for the form.
+
+        Args:
+            form_id: The id attribute of the form to read.
+        """
+        super().__init__()
+        self.checkboxes: list[Checkbox] = []
+        self.values: dict[str, str] = {}
+        self._form_id = form_id
+        self._inside = False
+        self._label: list[str] | None = None
+        self._pending: tuple[str, bool] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Track the form, its labels, and its inputs.
+
+        Args:
+            tag: The tag name.
+            attrs: The tag's attributes.
+        """
+        attributes = dict(attrs)
+        if tag == "form":
+            self._inside = attributes.get("id") == self._form_id
+        elif self._inside and tag == "label":
+            self._label = []
+        elif self._inside and tag == "input" and attributes.get("type") == "checkbox":
+            self._pending = (attributes.get("value") or "", "checked" in attributes)
+        elif self._inside and tag == "input" and attributes.get("name"):
+            self.values[attributes["name"] or ""] = attributes.get("value") or ""
+
+    def handle_endtag(self, tag: str) -> None:
+        """Close a label or the form.
+
+        Args:
+            tag: The tag name.
+        """
+        if tag == "label" and self._label is not None:
+            if self._pending is not None:
+                value, checked = self._pending
+                text = " ".join(" ".join(self._label).split())
+                self.checkboxes.append(Checkbox(value=value, checked=checked, label=text))
+            self._label = None
+            self._pending = None
+        elif tag == "form":
+            self._inside = False
+
+    def handle_data(self, data: str) -> None:
+        """Add text to the open label.
+
+        Args:
+            data: The text, already decoded.
+        """
+        if self._label is not None:
+            self._label.append(data)
+
+
+def read_form(html: str, form_id: str) -> FormParts:
+    """Read one form's checkboxes and text inputs.
+
+    Args:
+        html: The page source.
+        form_id: The id attribute of the form.
+
+    Returns:
+        The parts of the form. A form that is missing has none.
+    """
+    parser = FormParts(form_id)
+    parser.feed(html)
+    return parser
