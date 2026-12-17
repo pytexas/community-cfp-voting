@@ -249,7 +249,7 @@ class TestPageAssets:
         assert references
         for reference in references:
             assert client.get(reference).status_code == 200, reference
-            assert reference.startswith(("/static/", "/privacy")), reference
+            assert reference.startswith(("/static/", "/privacy", "/review")), reference
 
 
 class TestHealth:

@@ -1,7 +1,6 @@
 """Shared fixtures: a temporary database, content, voters, and a settable clock."""
 
 import hashlib
-import json
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from itertools import count
@@ -17,7 +16,7 @@ from cfp_voting.content.models import Content, Question, Talk, VotingConfig
 from cfp_voting.database import Base, create_database_engine
 from cfp_voting.settings import Settings
 from cfp_voting.voting.models import Voter
-from tests.voting.web import CLIENT_ADDRESS, KEEP_UNDER_LIMITS, KEY, TALK_CODES
+from tests.voting.web import CLIENT_ADDRESS, KEY, write_data_files
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -253,17 +252,7 @@ def make_client(
         Returns:
             A started client for the app.
         """
-        entries = talks or [
-            {"code": code, "title": f"Invented Talk {number}", "description": f"About topic {number}."}
-            for number, code in enumerate(TALK_CODES, start=1)
-        ]
-        talks_path = tmp_path / "talks.json"
-        talks_path.write_text(json.dumps(entries), encoding="utf-8")
-        config_path = tmp_path / "config.toml"
-        number_lines = "".join(f"{key} = {value}\n" for key, value in {**KEEP_UNDER_LIMITS, **(numbers or {})}.items())
-        config_path.write_text(
-            f'opens_at = "{opens_at}"\ncloses_at = "{closes_at}"\n{number_lines}{questions_toml}', encoding="utf-8"
-        )
+        talks_path, config_path = write_data_files(tmp_path, opens_at, closes_at, talks, questions_toml, numbers)
 
         settings = Settings(
             ip_hash_key=SecretStr(KEY),

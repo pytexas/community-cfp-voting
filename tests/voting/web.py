@@ -1,5 +1,6 @@
 """Constants and helpers shared by the tests that drive the web app."""
 
+import json
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from http.cookies import SimpleCookie
@@ -12,6 +13,7 @@ from cfp_voting.voting.models import Voter
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from pathlib import Path
 
     from httpx2 import Response
     from sqlalchemy.orm import Session, sessionmaker
@@ -166,3 +168,39 @@ def public_paths(client: TestClient) -> list[str]:
         for path, operations in app.openapi()["paths"].items()
         if "get" in operations and "{" not in path and path != "/health"
     ]
+
+
+def write_data_files(
+    directory: Path,
+    opens_at: str,
+    closes_at: str,
+    talks: list[dict[str, object]] | None,
+    questions_toml: str,
+    numbers: dict[str, int] | None,
+) -> tuple[Path, Path]:
+    """Write talks.json and config.toml for an app under test.
+
+    Args:
+        directory: Where to write the two files.
+        opens_at: The opening time as text, or an empty string for blank.
+        closes_at: The closing time as text, or an empty string for blank.
+        talks: The talk entries, or None for eight invented talks coded ZQ-001 and up.
+        questions_toml: Extra TOML, normally [[questions]] tables, added to the config.
+        numbers: Config keys with whole-number values. The three rate limits default to
+            KEEP_UNDER_LIMITS, so tests that make many requests from one address are never refused.
+
+    Returns:
+        The path of talks.json and the path of config.toml.
+    """
+    entries = talks or [
+        {"code": code, "title": f"Invented Talk {number}", "description": f"About topic {number}."}
+        for number, code in enumerate(TALK_CODES, start=1)
+    ]
+    talks_path = directory / "talks.json"
+    talks_path.write_text(json.dumps(entries), encoding="utf-8")
+    config_path = directory / "config.toml"
+    number_lines = "".join(f"{key} = {value}\n" for key, value in {**KEEP_UNDER_LIMITS, **(numbers or {})}.items())
+    config_path.write_text(
+        f'opens_at = "{opens_at}"\ncloses_at = "{closes_at}"\n{number_lines}{questions_toml}', encoding="utf-8"
+    )
+    return talks_path, config_path

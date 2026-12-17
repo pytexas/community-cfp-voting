@@ -102,6 +102,27 @@ class TestDeck:
         assert "<script>" not in html
         assert "&lt;script&gt;" in html
 
+    def test_a_talk_card_lists_its_four_choices_and_a_question_card_has_no_skip(
+        self, make_client: Callable[..., TestClient]
+    ) -> None:
+        client = started(make_client, questions_toml=QUESTION_TOML)
+
+        question = client.get("/api/deck", headers=SAME_ORIGIN).json()["card"]
+        client.put(f"/api/votes/{question['id']}", json={"value": "yes"}, headers=SAME_ORIGIN)
+        talk = client.get("/api/deck", headers=SAME_ORIGIN).json()["card"]
+
+        assert talk["choices"] == [
+            {"value": "yes", "label": "I'd go"},
+            {"value": "no", "label": "Not for me"},
+            {"value": "super", "label": "Can't miss it"},
+            {"value": "skip", "label": "Skip"},
+        ]
+        assert question["choices"] == [
+            {"value": "yes", "label": "Yes"},
+            {"value": "no", "label": "No"},
+            {"value": "super", "label": "Super yes"},
+        ]
+
     def test_a_question_card_comes_back_with_its_text_as_the_title(
         self, make_client: Callable[..., TestClient]
     ) -> None:

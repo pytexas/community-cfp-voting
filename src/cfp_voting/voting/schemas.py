@@ -11,6 +11,7 @@ from cfp_voting.content.models import Content  # noqa: TC001  (used in a signatu
 from cfp_voting.content.service import render_description
 from cfp_voting.errors import ErrorOut
 from cfp_voting.voting.cards import Card  # noqa: TC001  (used in a signature pydantic reads)
+from cfp_voting.voting.labels import CHOICES, Choice
 from cfp_voting.voting.models import CardKind, VoteValue  # noqa: TC001  (pydantic reads the field types)
 from cfp_voting.voting.service import DeckState  # noqa: TC001  (used in a signature pydantic reads)
 
@@ -35,12 +36,14 @@ class CardOut(BaseModel):
         kind: Whether the card is a talk or a question.
         title: A talk's title, or a question's text.
         description_html: A talk's description or a question's detail as safe HTML, or None.
+        choices: The answers the card offers, in the order to show them. A question has no skip.
     """
 
     id: str
     kind: CardKind
     title: str
     description_html: str | None
+    choices: list[Choice]
 
     @classmethod
     def from_card(cls, card: Card) -> CardOut:
@@ -53,7 +56,9 @@ class CardOut(BaseModel):
             The browser's view of the card.
         """
         detail = None if card.detail is None else render_description(card.detail)
-        return cls(id=card.public_id, kind=card.kind, title=card.title, description_html=detail)
+        return cls(
+            id=card.public_id, kind=card.kind, title=card.title, description_html=detail, choices=CHOICES[card.kind]
+        )
 
 
 class DeckOut(BaseModel):

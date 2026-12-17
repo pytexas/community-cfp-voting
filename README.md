@@ -21,12 +21,25 @@ It runs on `talks.example.json` and a temporary copy of `config.example.toml` wi
 The database, the `IP_HASH_KEY`, and the `DASHBOARD_PASSWORD` are throwaway values, so it needs no setup and never touches `data/`.
 It removes the temporary files when you stop it.
 
-The voter pages are `/`, `/vote`, `/review`, and `/privacy`, and the API is `GET /api/deck`, `PUT /api/votes/{card_id}`, and `POST /api/undo`.
+The voter pages are `/`, `/vote`, `/review`, and `/privacy`.
+The deck at `/vote` is an Alpine component in `static/deck.js`.
+It shows what `GET /api/deck` and the vote response say, including which answers each card offers, and holds no voting rules.
+The buttons work by tap, and the arrow keys, S, and U work on a keyboard.
+The API is `GET /api/deck`, `PUT /api/votes/{card_id}`, and `POST /api/undo`.
 `GET /health` reports that the app is up, and it also deletes IP hashes once they are due.
 Every API route checks, in this order, that the request comes from this site, that voting is open, and that the cookie names a voter.
 `PUT /api/votes/{card_id}` then checks the voter's vote limit.
 `/review` lists the voter's votes, and `/review?value=yes`, `no`, `super`, or `skip` shows one kind.
 `/privacy` is the privacy note, and every page links to it.
+
+## Browser Tests
+
+The tests in `tests/browser/` drive the real app in headless Chromium on a 390 by 844 touch screen.
+Run them alone with `uv run pytest tests/browser`.
+They need `just setup` first, for the Playwright browser and the Tailwind binary.
+Every run compiles `app.css` again before the first test, so the tests never see stale styles.
+Each test starts its own copy of the app on `localhost` with invented talks, and never touches `data/`.
+The contrast tests read the rendered text and background colors from the browser in light and dark mode.
 
 ## Frontend Assets
 
