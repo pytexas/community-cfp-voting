@@ -32,6 +32,28 @@ Every API route checks, in this order, that the request comes from this site, th
 `/review` lists the voter's votes, and `/review?value=yes`, `no`, `super`, or `skip` shows one kind.
 `/privacy` is the privacy note, and every page links to it.
 
+## Organizer Dashboard
+
+Open `/dashboard` and the browser asks for a password.
+Type the value of `DASHBOARD_PASSWORD` and any user name, or leave the user name blank.
+To change the password, set a new `DASHBOARD_PASSWORD` in the environment (or `.env`) and restart the app.
+The password may hold any characters, including non-English ones.
+
+The page lists the totals, the flagged voters by reason, the five least-voted talks, the community question results, and every active talk in rank order with its code.
+Flagged voters are left out of every number by default.
+The link under the title includes them, and the number of flagged voters is always shown.
+Click a column heading to sort by it, and click it again to reverse the order.
+Equal values stay in rank order.
+The sort and the flagged choice are in the page address, so a link keeps both.
+`GET /dashboard?sort=share&direction=desc&include_flagged=true` is a valid address.
+The sort is one of `rank`, `code`, `title`, `cant_miss_it`, `would_go`, `not_for_me`, `skipped`, or `share`, and the direction is `asc` or `desc`.
+Anything else is a 422.
+
+An address gets `dashboard_failures_per_minute` wrong passwords a minute.
+After that it gets 429 with `Retry-After`, even for the right password, so the limit cannot be used to find out which guess was right.
+Requests with no password do not count.
+The dashboard works before voting opens and after it closes, never sets a cookie, and answers with `Cache-Control: no-store`.
+
 ## Browser Tests
 
 The tests in `tests/browser/` drive the real app in headless Chromium on a 390 by 844 touch screen.

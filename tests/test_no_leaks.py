@@ -8,7 +8,16 @@ import pytest
 
 from cfp_voting.voting.cards import public_card_id
 from cfp_voting.voting.models import CardKind, Vote, VoteValue
-from tests.voting.web import KEY, SAME_ORIGIN, TALK_CODES, cast_current, parse_page, public_paths
+from tests.voting.web import (
+    KEY,
+    SAME_ORIGIN,
+    TALK_CODES,
+    app_paths,
+    cast_current,
+    is_organizer_path,
+    parse_page,
+    public_paths,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -168,3 +177,19 @@ class TestApiResponses:
         for code in TALK_CODES:
             assert code not in refusal.text
         assert RESULT_NUMBER.search(refusal.text.lower()) is None
+
+
+class TestOrganizerRoutes:
+    """Talk codes and results are for organizers, so every /dashboard route needs the password."""
+
+    def test_every_dashboard_route_refuses_a_request_with_no_password(self, voted_client: TestClient) -> None:
+        paths = {path: methods for path, methods in app_paths(voted_client).items() if is_organizer_path(path)}
+
+        assert "/dashboard" in paths
+        for path, methods in paths.items():
+            for method in methods:
+                # A path parameter gets a stand-in value: the password check must come before anything reads it.
+                concrete = re.sub(r"\{[^}]+\}", "1", path)
+                response = voted_client.request(method, concrete, headers=SAME_ORIGIN)
+                assert response.status_code == 401, f"{method} {path} answered {response.status_code} with no password"
+                assert not any(code in response.text for code in TALK_CODES), f"{method} {path} holds a talk code"

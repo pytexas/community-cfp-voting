@@ -16,6 +16,7 @@ from cfp_voting.abuse.limiter import SlidingWindowLimiter
 from cfp_voting.abuse.middleware import AddressLimitMiddleware
 from cfp_voting.abuse.router import router as abuse_router
 from cfp_voting.content.service import load_content
+from cfp_voting.dashboard.router import router as dashboard_router
 from cfp_voting.database import create_database_engine
 from cfp_voting.dependencies import AppContext
 from cfp_voting.errors import ApiError, handle_api_error
@@ -96,10 +97,12 @@ def create_app(settings: Settings, clock: Callable[[], datetime] = utc_now) -> F
         vote_limiter=SlidingWindowLimiter(config.votes_per_minute, timedelta(minutes=1)),
         address_limiter=SlidingWindowLimiter(config.requests_per_minute, timedelta(minutes=1)),
         start_limiter=SlidingWindowLimiter(config.starts_per_hour, timedelta(hours=1)),
+        dashboard_limiter=SlidingWindowLimiter(config.dashboard_failures_per_minute, timedelta(minutes=1)),
     )
     app.mount("/static", StaticFiles(directory=PACKAGE_DIRECTORY / "static"), name="static")
     app.include_router(voting_router)
     app.include_router(abuse_router)
+    app.include_router(dashboard_router)
     app.add_middleware(AddressLimitMiddleware, context=app.state.context)
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxies)
     return app

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from starlette.testclient import TestClient
 
 KEY = "k" * 32
+DASHBOARD_PASSWORD = "not-a-real-password"
 SAME_ORIGIN = {"Origin": "https://testserver"}
 OTHER_ORIGIN = {"Origin": "https://other.example.org"}
 CLIENT_ADDRESS = ("203.0.113.5", 50000)
@@ -143,13 +144,44 @@ def cast_current(client: TestClient, value: str) -> tuple[str, str]:
     return card["id"], card["title"]
 
 
+def is_organizer_path(path: str) -> bool:
+    """Tell whether a route belongs to the organizer dashboard.
+
+    Args:
+        path: A route path from the OpenAPI schema.
+
+    Returns:
+        True for /dashboard and everything under it.
+    """
+    return path == "/dashboard" or path.startswith("/dashboard/")
+
+
+def app_paths(client: TestClient) -> dict[str, set[str]]:
+    """List every route the app has, with the methods each answers.
+
+    Args:
+        client: A client on the real app.
+
+    Returns:
+        Each path from the OpenAPI schema with its upper-case methods.
+
+    Raises:
+        TypeError: When the client's app is not the FastAPI app.
+    """
+    app = client.app
+    if not isinstance(app, FastAPI):
+        raise TypeError("the client does not run the FastAPI app")
+    return {path: {method.upper() for method in operations} for path, operations in app.openapi()["paths"].items()}
+
+
 def public_paths(client: TestClient) -> list[str]:
     """List the app's own pages and read-only API paths, so a route added later is covered.
 
     The list comes from the app's OpenAPI schema, which FastAPI builds from its routes (the
     route objects themselves are private to FastAPI). Only GET routes with no path parameter
     are listed, because a test can ask for those without knowing what to put in a parameter.
-    The health check is left out: it is not a page.
+    The health check is left out: it is not a page. So are the /dashboard routes, which are
+    for organizers and are checked by their own test in test_no_leaks.py.
 
     Args:
         client: A client on the real app.
@@ -166,7 +198,7 @@ def public_paths(client: TestClient) -> list[str]:
     return [
         path
         for path, operations in app.openapi()["paths"].items()
-        if "get" in operations and "{" not in path and path != "/health"
+        if "get" in operations and "{" not in path and path != "/health" and not is_organizer_path(path)
     ]
 
 

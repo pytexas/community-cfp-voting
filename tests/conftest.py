@@ -15,11 +15,11 @@ from cfp_voting.app import create_app
 from cfp_voting.content.models import Content, Question, Talk, VotingConfig
 from cfp_voting.database import Base, create_database_engine
 from cfp_voting.settings import Settings
-from cfp_voting.voting.models import Voter
-from tests.voting.web import CLIENT_ADDRESS, KEY, write_data_files
+from cfp_voting.voting.models import CardKind, FlagReason, Vote, Voter, VoteValue
+from tests.voting.web import CLIENT_ADDRESS, DASHBOARD_PASSWORD, KEY, write_data_files
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from sqlalchemy import Engine
@@ -204,6 +204,84 @@ def make_voter(clock: Clock) -> Callable[..., Voter]:
 
 
 @pytest.fixture
+def cast_vote(clock: Clock) -> Callable[..., Vote]:
+    """Provide a function that saves one vote row, so tests do not depend on the vote service.
+
+    Args:
+        clock: The test clock, used for the vote's times.
+
+    Returns:
+        A function taking a session, voter, card_kind, card_id, and value, and returning the saved vote.
+    """
+
+    def build(
+        session: Session, voter: Voter, card_kind: CardKind, card_id: str, value: VoteValue = VoteValue.YES
+    ) -> Vote:
+        """Add a vote and flush it.
+
+        Args:
+            session: The session to add the vote to.
+            voter: The voter casting the vote.
+            card_kind: Whether the card is a talk or a question.
+            card_id: The talk code or question ID.
+            value: The vote value.
+
+        Returns:
+            The vote, with its ID filled in.
+        """
+        vote = Vote(
+            voter_id=voter.id,
+            card_kind=card_kind,
+            card_id=card_id,
+            value=value,
+            created_at=clock.now(),
+            updated_at=clock.now(),
+        )
+        session.add(vote)
+        session.flush()
+        return vote
+
+    return build
+
+
+@pytest.fixture
+def cast_many(make_voter: Callable[..., Voter], cast_vote: Callable[..., Vote]) -> Callable[..., None]:
+    """Provide a function that answers one card with many new voters, one answer each.
+
+    Args:
+        make_voter: The voter factory.
+        cast_vote: The function that saves one vote row.
+
+    Returns:
+        A function taking a session, a card ID, and a count for each value.
+    """
+
+    def run(
+        session: Session,
+        card_id: str,
+        answers: Mapping[VoteValue, int],
+        kind: CardKind = CardKind.TALK,
+        flag: FlagReason | None = None,
+    ) -> None:
+        """Make a voter for every answer and save it.
+
+        Args:
+            session: The session to save in.
+            card_id: The talk code or question ID that is answered.
+            answers: How many voters give each value.
+            kind: Whether the card is a talk or a question.
+            flag: The flag reason every one of these voters gets, or None.
+        """
+        for value, number in answers.items():
+            for _voter_number in range(number):
+                voter = make_voter(session)
+                voter.flag_reason = flag
+                cast_vote(session, voter, kind, card_id, value)
+
+    return run
+
+
+@pytest.fixture
 def make_client(
     tmp_path: Path, database_path: Path, engine: Engine, clock: Clock
 ) -> Iterator[Callable[..., TestClient]]:
@@ -233,6 +311,7 @@ def make_client(
         trusted_proxies: list[str] | None = None,
         client_address: tuple[str, int] = CLIENT_ADDRESS,
         base_url: str = "https://testserver",
+        dashboard_password: str = DASHBOARD_PASSWORD,
     ) -> TestClient:
         """Write the data files, build the app, and start a client on it.
 
@@ -248,6 +327,7 @@ def make_client(
             trusted_proxies: Addresses or networks whose X-Forwarded headers the app believes.
             client_address: The address and port the app sees as the connecting peer.
             base_url: The URL the client sends requests to, whose scheme the app sees.
+            dashboard_password: The shared password for /dashboard.
 
         Returns:
             A started client for the app.
@@ -256,7 +336,7 @@ def make_client(
 
         settings = Settings(
             ip_hash_key=SecretStr(KEY),
-            dashboard_password=SecretStr("not-a-real-password"),
+            dashboard_password=SecretStr(dashboard_password),
             database_path=database_path,
             talks_path=talks_path,
             config_path=config_path,

@@ -44,6 +44,7 @@ class AppContext:
         vote_limiter: Counts each voter's votes, keyed by voter ID.
         address_limiter: Counts each address's requests, keyed by address hash.
         start_limiter: Counts each address's new voters, keyed by address hash.
+        dashboard_limiter: Counts each address's wrong dashboard passwords, keyed by address hash.
     """
 
     settings: Settings
@@ -56,6 +57,7 @@ class AppContext:
     vote_limiter: SlidingWindowLimiter
     address_limiter: SlidingWindowLimiter
     start_limiter: SlidingWindowLimiter
+    dashboard_limiter: SlidingWindowLimiter
 
 
 def get_context(request: Request) -> AppContext:

@@ -99,6 +99,41 @@ class TestLimit:
         assert limiter.check("voter", clock.now()) is None
 
 
+class TestPeek:
+    """Peek asks whether a key is over its limit without counting a request."""
+
+    def test_it_is_none_under_the_limit_and_the_wait_at_it(self, clock: Clock) -> None:
+        limiter = SlidingWindowLimiter(2, WINDOW)
+        limiter.check("voter", clock.now())
+        assert limiter.peek("voter", clock.now()) is None
+
+        limiter.check("voter", clock.now())
+
+        assert limiter.peek("voter", clock.now()) == 60
+
+    def test_it_counts_nothing_however_often_it_is_asked(self, clock: Clock) -> None:
+        limiter = SlidingWindowLimiter(2, WINDOW)
+        limiter.check("voter", clock.now())
+        for _ask in range(10):
+            limiter.peek("voter", clock.now())
+
+        assert limiter.check("voter", clock.now()) is None
+        assert limiter.check("voter", clock.now()) is not None
+
+    def test_it_ignores_requests_that_have_left_the_window(self, clock: Clock) -> None:
+        limiter = SlidingWindowLimiter(1, WINDOW)
+        limiter.check("voter", clock.now())
+        clock.advance(WINDOW)
+
+        assert limiter.peek("voter", clock.now()) is None
+
+    def test_a_key_never_seen_is_none_and_is_not_remembered(self, clock: Clock) -> None:
+        limiter = SlidingWindowLimiter(1, WINDOW)
+
+        assert limiter.peek("stranger", clock.now()) is None
+        assert limiter.key_count == 0
+
+
 class TestMemory:
     """Keys with nothing recent are forgotten."""
 

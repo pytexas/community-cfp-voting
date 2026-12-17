@@ -47,6 +47,23 @@ class SlidingWindowLimiter:
         with self._lock:
             return len(self._hits)
 
+    def peek(self, key: str, now: datetime) -> int | None:
+        """Ask whether a key is over its limit, without counting a request or changing anything.
+
+        Args:
+            key: Who is asking, such as an address hash.
+            now: The current time, with a UTC offset.
+
+        Returns:
+            None when the key is under its limit, or the whole seconds (at least 1) until it would be.
+        """
+        with self._lock:
+            cutoff = now - self.window
+            recent = [hit for hit in self._hits.get(key, ()) if hit > cutoff]
+            if len(recent) < self.limit:
+                return None
+            return max(1, math.ceil((recent[0] + self.window - now).total_seconds()))
+
     def check(self, key: str, now: datetime) -> int | None:
         """Count one request from a key, unless the key is over its limit.
 

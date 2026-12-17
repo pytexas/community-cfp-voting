@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from cfp_voting.voting.cards import CardLookup
-from cfp_voting.voting.models import CardKind, Vote, VoteValue
+from cfp_voting.voting.models import CardKind, VoteValue
 from cfp_voting.voting.service import record_vote
 from tests.voting.web import KEY
 
@@ -15,50 +15,9 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from cfp_voting.content.models import Content
-    from cfp_voting.voting.models import Voter
+    from cfp_voting.voting.models import Vote, Voter
     from cfp_voting.voting.service import DeckState
     from tests.conftest import Clock
-
-
-@pytest.fixture
-def cast_vote(clock: Clock) -> Callable[..., Vote]:
-    """Provide a function that saves one vote row, so tests do not depend on the vote service.
-
-    Args:
-        clock: The test clock, used for the vote's times.
-
-    Returns:
-        A function taking a session, voter, card_kind, card_id, and value, and returning the saved vote.
-    """
-
-    def build(
-        session: Session, voter: Voter, card_kind: CardKind, card_id: str, value: VoteValue = VoteValue.YES
-    ) -> Vote:
-        """Add a vote and flush it.
-
-        Args:
-            session: The session to add the vote to.
-            voter: The voter casting the vote.
-            card_kind: Whether the card is a talk or a question.
-            card_id: The talk code or question ID.
-            value: The vote value.
-
-        Returns:
-            The vote, with its ID filled in.
-        """
-        vote = Vote(
-            voter_id=voter.id,
-            card_kind=card_kind,
-            card_id=card_id,
-            value=value,
-            created_at=clock.now(),
-            updated_at=clock.now(),
-        )
-        session.add(vote)
-        session.flush()
-        return vote
-
-    return build
 
 
 @pytest.fixture

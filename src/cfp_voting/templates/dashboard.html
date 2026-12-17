@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Results Dashboard - PyTexas 2027 Community Voting{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block body %}
+<main class="mx-auto max-w-6xl p-4 sm:p-6">
+  <header class="mb-6 flex flex-wrap items-center gap-4">
+    <img src="/static/pytexas2027_logo.svg" alt="PyTexas 2027" class="h-12">
+    <h1 class="text-3xl font-bold">Community Voting Results</h1>
+  </header>
+
+  <p class="mb-2">
+    {% if results.include_flagged %}Flagged voters are included.{% else %}Flagged voters are left out.{% endif %}
+    <a href="{{ flag_url }}" class="min-h-11 inline-flex items-center underline text-(--link)">{% if results.include_flagged %}Leave them out{% else %}Include them{% endif %}</a>
+  </p>
+  <p class="mb-6 text-sm text-(--muted-text)">The results are one data point and do not decide the program.</p>
+
+  <section aria-labelledby="totals-heading" class="panel">
+    <h2 id="totals-heading" class="mb-3 text-xl font-bold">Totals</h2>
+    <dl class="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div><dt class="text-sm text-(--muted-text)">Voters</dt><dd class="text-2xl font-bold">{{ results.totals.voters }}</dd></div>
+      <div><dt class="text-sm text-(--muted-text)">Votes</dt><dd class="text-2xl font-bold">{{ results.totals.votes }}</dd></div>
+      <div><dt class="text-sm text-(--muted-text)">Votes per talk</dt><dd class="text-2xl font-bold">{{ "%.2f"|format(results.totals.votes_per_talk) }}</dd></div>
+    </dl>
+    <h3 class="mt-4 mb-2 font-bold">Flagged Voters</h3>
+    <dl class="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      {% for reason, number in results.totals.flagged_voters.items() %}
+      <div><dt class="text-sm text-(--muted-text)">{{ flag_labels[reason] }}</dt><dd class="text-2xl font-bold">{{ number }}</dd></div>
+      {% endfor %}
+    </dl>
+  </section>
+
+  <section aria-labelledby="least-heading" class="panel">
+    <h2 id="least-heading" class="mb-3 text-xl font-bold">Least Voted Talks</h2>
+    <ol class="space-y-1">
+      {% for talk in results.totals.least_voted %}
+      <li><span class="font-mono">{{ talk.code }}</span> {{ talk.title }} <span class="text-(--muted-text)">({{ talk.votes }} votes)</span></li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <section aria-labelledby="questions-heading" class="mb-6">
+    <h2 id="questions-heading" class="mb-3 text-xl font-bold">Community Questions</h2>
+    {% if results.questions %}
+    <div class="overflow-x-auto rounded-lg border border-(--line)" role="region" aria-labelledby="questions-heading" tabindex="0">
+      <table id="question-table" class="w-full min-w-[28rem] text-left text-sm">
+        <thead>
+          <tr class="border-b border-(--line)">
+            <th scope="col" class="p-3">Question</th>
+            <th scope="col" class="p-3 text-right">Yes</th>
+            <th scope="col" class="p-3 text-right">No</th>
+            <th scope="col" class="p-3 text-right">Super yes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for question in results.questions %}
+          <tr class="border-b border-(--line) last:border-b-0">
+            <td class="p-3">{{ question.text }}</td>
+            <td class="p-3 text-right tabular-nums">{{ question.yes }}</td>
+            <td class="p-3 text-right tabular-nums">{{ question.no }}</td>
+            <td class="p-3 text-right tabular-nums">{{ question.super_yes }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p>No community questions are set.</p>
+    {% endif %}
+  </section>
+
+  <section aria-labelledby="talks-heading">
+    <h2 id="talks-heading" class="mb-3 text-xl font-bold">Talks</h2>
+    <p class="mb-3 text-sm text-(--muted-text)">{{ explanation }}</p>
+    <div class="overflow-x-auto rounded-lg border border-(--line)" role="region" aria-labelledby="talks-heading" tabindex="0">
+      <table id="talk-table" class="w-full min-w-[48rem] text-left text-sm">
+        <thead>
+          <tr class="border-b border-(--line)">
+            {% for header in headers %}
+            <th scope="col" aria-sort="{{ header.aria_sort }}" class="p-3 align-bottom{% if loop.index > 3 %} text-right{% endif %}"><a href="{{ header.url }}" class="inline-flex min-h-11 items-end underline text-(--link)">{{ header.label }}</a></th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for talk in talks %}
+          <tr class="border-b border-(--line) last:border-b-0">
+            <td class="p-3 tabular-nums">{{ talk.rank }}</td>
+            <td class="p-3 font-mono whitespace-nowrap">{{ talk.code }}</td>
+            <td class="p-3 min-w-56">{{ talk.title }}</td>
+            <td class="p-3 text-right tabular-nums">{{ talk.cant_miss_it }}</td>
+            <td class="p-3 text-right tabular-nums">{{ talk.would_go }}</td>
+            <td class="p-3 text-right tabular-nums">{{ talk.not_for_me }}</td>
+            <td class="p-3 text-right tabular-nums">{{ talk.skipped }}</td>
+            <td class="p-3 text-right tabular-nums">{% if talk.votes %}{{ "%.0f"|format(talk.share * 100) }}%{% else %}-{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+{% endblock %}
