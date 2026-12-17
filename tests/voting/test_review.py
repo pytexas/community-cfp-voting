@@ -91,6 +91,26 @@ class TestListVotes:
 
         assert [item.card.card_id for item in items] == ["T-002"]
 
+    def test_editing_a_talks_title_and_description_keeps_its_vote(
+        self,
+        session: Session,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[..., CardLookup],
+        ordered_voter: Callable[..., Voter],
+        send_vote: Callable[..., DeckState],
+    ) -> None:
+        """Votes belong to the talk code, so new wording in talks.json changes what is shown and nothing else."""
+        content = make_content()
+        voter = ordered_voter(session, content)
+        send_vote(session, content, voter, "T-001", VoteValue.SUPER)
+        edited = content.model_copy(deep=True)
+        edited.talks[0].title = "A Better Title"
+        edited.talks[0].description = "New words."
+
+        items = list_votes(session, edited, make_lookup(edited), voter)
+
+        assert [(item.card.title, item.value) for item in items] == [("A Better Title", VoteValue.SUPER)]
+
     def test_another_voters_votes_are_not_listed(
         self,
         session: Session,

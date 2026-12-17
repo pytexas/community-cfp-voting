@@ -21,7 +21,7 @@ check:
     uv run ruff check .
     uv run ruff format --check .
     uv run mypy .
-    uv run pytest
+    uv run pytest --numprocesses 4
 
 migrate:
     uv run alembic upgrade head

@@ -51,5 +51,5 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 
 - [x] Step 1: Build the Docker image
 - [x] Step 2: Copy data up and back up votes
-- [ ] Step 3: Add continuous integration
-- [ ] Step 4: Check the whole app against the spec
+- [x] Step 3: Add continuous integration
+- [x] Step 4: Check the whole app against the spec

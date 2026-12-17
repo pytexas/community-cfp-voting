@@ -6,7 +6,7 @@ Organizers use the results as one data point when they pick the program.
 ## Setup
 
 Run `just setup` to install the Python packages, the Playwright browser, and the frontend assets.
-Run `just check` to run ruff, the format check, mypy, and pytest.
+Run `just check` to run ruff, the format check, mypy, and pytest on 4 workers.
 
 WeasyPrint renders the PDF report and needs these system packages:
 
@@ -91,6 +91,7 @@ The tests in `tests/browser/` drive the real app in headless Chromium on a 390 b
 Run them alone with `uv run pytest tests/browser`.
 They need `just setup` first, for the Playwright browser and the Tailwind binary.
 Every run compiles `app.css` again before the first test, so the tests never see stale styles.
+The workers of a parallel run share that one build, and each test gets its own port, database, and temporary folder.
 Each test starts its own copy of the app on `localhost` with invented talks, and never touches `data/`.
 The contrast tests read the rendered text and background colors from the browser in light and dark mode.
 The swipe tests send real mouse events and real touch events (through the browser's debugging protocol), so the browser applies its own scrolling rules.
@@ -256,3 +257,25 @@ Both are variables at the top of the `justfile`.
   The copy includes rows still in the WAL file and is safe while the app is writing.
   It refuses to overwrite a file and exits 1 with a message when the database is missing.
   Run it every day while voting is open.
+
+## Continuous Integration
+
+`.github/workflows/ci.yml` runs on every pull request to `main` and every push to it, with read-only permissions and no secrets.
+It installs the WeasyPrint packages, runs `uv sync --dev`, audits the dependencies with `pip-audit`, runs `just assets`, installs Chromium, runs `just check`, and builds the Docker image.
+Dependabot opens a weekly pull request for the Python packages and the workflow actions.
+
+## Before Voting Opens
+
+1. Add the community questions to `data/config.toml`.
+2. Check that the app sees real visitor addresses.
+   Do this before anyone has the link, because it opens voting.
+   In `data/config.toml`, set `voters_per_ip = 1` and `opens_at` to a time in the past, then run `just push-data` and restart the service.
+   From two networks, such as home Wi-Fi and phone data, open the site, press Start, and Skip the first card.
+   A skip leaves every talk's results alone.
+   Open `/dashboard`.
+   `Voters` should read 2 and `Shared address` should read 0.
+   If `Voters` reads 1 and `Shared address` reads 1, both visitors reached the app as the proxy's address, so fix `TRUSTED_PROXIES` and the proxy and run the check again.
+3. Put the real `opens_at`, `closes_at`, and `voters_per_ip` (10 unless you chose another number) back in `data/config.toml`, run `just push-data`, and restart the service.
+   Until `opens_at` the app answers Start and votes with 403.
+4. The two test voters stay in the database with one skip each and count as two voters in the totals, because the app has no way to remove a voter.
+5. Run `just backup` once, and open the saved file to confirm it holds the votes table.

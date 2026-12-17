@@ -25,6 +25,7 @@ dev = [
     "httpx2>=2.18.1",
     "pypdf>=7.4.0",
     "httpx>=0.29.0",
+    "pytest-xdist>=3.9.0",
 ]
 
 [build-system]

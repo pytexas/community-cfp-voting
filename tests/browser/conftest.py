@@ -1,5 +1,7 @@
 """Fixtures for the browser tests: the real app on localhost, fresh CSS, and a phone-sized touch screen."""
 
+import fcntl
+import os
 import subprocess
 import threading
 import time
@@ -88,24 +90,35 @@ class LiveApp:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def compiled_css() -> None:
-    """Compile app.css before any browser test, so a test never runs on stale styles.
+def compiled_css(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Compile app.css once per test run, before any browser test, so a test never runs on stale styles.
 
     The compiled file holds only the classes found in the templates at build time, and it is not
-    committed, so the tests build their own copy.
+    committed, so the tests build their own copy. Parallel workers share their run's parent folder, so the
+    first worker to take the lock compiles and the others find its marker file and skip the build.
+
+    Args:
+        tmp_path_factory: Pytest's factory, whose parent folder all parallel workers share.
 
     Raises:
         FileNotFoundError: When the Tailwind binary is missing, which means `just assets` has not run.
     """
     if not TAILWIND.exists():
         raise FileNotFoundError("Run `just assets` first: .tools/tailwindcss is missing.")
-    output = STATIC / "generated" / "app.css"
-    subprocess.run(
-        [str(TAILWIND), "--input", str(STATIC / "app.css"), "--output", str(output), "--minify"],
-        check=True,
-        capture_output=True,
-        cwd=REPOSITORY,
-    )
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if "PYTEST_XDIST_WORKER" in os.environ else base
+    with (shared / "css.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        marker = shared / "css.done"
+        if not marker.exists():
+            output = STATIC / "generated" / "app.css"
+            subprocess.run(
+                [str(TAILWIND), "--input", str(STATIC / "app.css"), "--output", str(output), "--minify"],
+                check=True,
+                capture_output=True,
+                cwd=REPOSITORY,
+            )
+            marker.touch()
 
 
 @pytest.fixture(scope="session")
