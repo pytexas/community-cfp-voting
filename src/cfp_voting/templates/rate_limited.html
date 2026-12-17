@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Too Many Requests - PyTexas 2027 Community Voting{% endblock %}
+{% block content %}
+<h1 class="mb-4 text-3xl font-bold">Too Many Requests</h1>
+<p>Slow down a second. Too many requests came from your connection.
+  Please try again in {{ wait }} second{{ "" if wait == 1 else "s" }}.</p>
+{% endblock %}

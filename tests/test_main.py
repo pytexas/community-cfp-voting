@@ -15,9 +15,11 @@ if TYPE_CHECKING:
 
 
 class TestMain:
-    """The server runs as one process and writes no access log."""
+    """The server runs as one process, writes no access log, and leaves proxy headers to the app."""
 
-    def test_uvicorn_gets_one_worker_and_no_access_log(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_uvicorn_gets_one_worker_no_access_log_and_no_proxy_handling_of_its_own(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         talks_path = tmp_path / "talks.json"
         talks_path.write_text('[{"code": "ZQ-001", "title": "One", "description": "Text"}]', encoding="utf-8")
         config_path = tmp_path / "config.toml"
@@ -44,3 +46,4 @@ class TestMain:
 
         assert calls[0]["workers"] == 1
         assert calls[0]["access_log"] is False
+        assert calls[0]["proxy_headers"] is False

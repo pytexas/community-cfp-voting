@@ -1,5 +1,6 @@
 """The voter pages, Start, and the voting API."""
 
+from collections.abc import Callable  # noqa: TC003  (read by voter_page's annotations)
 from datetime import datetime  # noqa: TC003  (FastAPI reads the route annotations at runtime)
 from typing import Annotated
 
@@ -17,21 +18,34 @@ from cfp_voting.dependencies import (
     IpHashDep,
     NowDep,
     SessionDep,
+    VoteVoter,
     find_cookie_voter,
     require_same_origin,
 )
-from cfp_voting.errors import ApiError, ErrorOut
+from cfp_voting.errors import ApiError, ErrorOut, rate_limited_page
 from cfp_voting.voting.exceptions import (
     CardNotCurrentError,
     SuperVotesSpentError,
     UnknownCardError,
     ValueNotAllowedError,
 )
-from cfp_voting.voting.models import Voter  # noqa: TC001  (FastAPI reads the route annotations at runtime)
+from cfp_voting.voting.labels import CHOICES
+from cfp_voting.voting.models import Voter, VoteValue  # noqa: TC001  (FastAPI reads the route annotations at runtime)
 from cfp_voting.voting.schemas import CardNotCurrentOut, DeckOut, PickOut, SuperVotesSpentOut, VoteIn
-from cfp_voting.voting.service import cookie_expiry, deck_state, record_vote, start_voter, undo_last_vote
+from cfp_voting.voting.service import (
+    COOKIE_DAYS_AFTER_CLOSING,
+    COOKIE_DAYS_WHEN_OPEN_ENDED,
+    cookie_expiry,
+    deck_state,
+    list_votes,
+    record_vote,
+    start_voter,
+    undo_last_vote,
+)
 
 router = APIRouter()
+
+REPOSITORY_URL = "https://github.com/pytexas/community-cfp-voting"
 
 VoteError = CardNotCurrentError | SuperVotesSpentError | UnknownCardError | ValueNotAllowedError
 
@@ -84,7 +98,14 @@ def window_page(request: Request, context: AppContext, now: datetime, status_cod
     return context.templates.TemplateResponse(request, "closed.html", status_code=status_code)
 
 
-def voter_page(request: Request, context: AppContext, session: Session, now: datetime, template: str) -> Response:
+def voter_page(
+    request: Request,
+    context: AppContext,
+    session: Session,
+    now: datetime,
+    template: str,
+    page_data: Callable[[Voter], dict[str, object]] | None = None,
+) -> Response:
     """Build a page that needs a voter.
 
     Args:
@@ -93,6 +114,7 @@ def voter_page(request: Request, context: AppContext, session: Session, now: dat
         session: The request's session.
         now: The current time.
         template: The template to render for a voter.
+        page_data: Reads what the template shows from the voter, or None for a template that shows nothing of theirs.
 
     Returns:
         The window page outside the window, a redirect to the start page without a voter,
@@ -100,9 +122,10 @@ def voter_page(request: Request, context: AppContext, session: Session, now: dat
     """
     if (page := window_page(request, context, now)) is not None:
         return page
-    if find_cookie_voter(request, session, context.content, now) is None:
+    voter = find_cookie_voter(request, session, context.content, now)
+    if voter is None:
         return RedirectResponse("/", status_code=303)
-    return context.templates.TemplateResponse(request, template)
+    return context.templates.TemplateResponse(request, template, {} if page_data is None else page_data(voter))
 
 
 @router.get("/")
@@ -150,13 +173,17 @@ def start(
         ip_hash: The hash of the client address.
 
     Returns:
-        A redirect to /vote, or the window page outside the window.
-        Status codes: 303, 403 (another site, or outside the voting window).
+        A redirect to /vote, the window page outside the window, or the slow-down page.
+        Status codes: 303, 403 (another site, or outside the voting window), 429 (too many new voters
+        from this address). Only a Start that would make a voter counts toward the limit, and it is
+        checked last, so a refused Start has saved nothing.
     """
     if (page := window_page(request, context, now, status_code=403)) is not None:
         return page
     if find_cookie_voter(request, session, context.content, now) is not None:
         return RedirectResponse("/vote", status_code=303)
+    if (wait := context.start_limiter.check(ip_hash, now)) is not None:
+        return rate_limited_page(request, context.templates, wait)
 
     _voter, token = start_voter(session, context.content, now, context.rng, ip_hash)
     response = RedirectResponse("/vote", status_code=303)
@@ -182,20 +209,63 @@ def vote_page(request: Request, context: ContextDep, session: SessionDep, now: N
 
 
 @router.get("/review")
-def review_page(request: Request, context: ContextDep, session: SessionDep, now: NowDep) -> Response:
-    """Show the review page.
+def review_page(
+    request: Request, context: ContextDep, session: SessionDep, now: NowDep, value: VoteValue | None = None
+) -> Response:
+    """Show the voter's votes, each with controls to change it.
+
+    The controls send the same PUT /api/votes/{card_id} request the deck does.
 
     Args:
         request: The request.
         context: The app's startup objects.
         session: The request's session.
         now: The current time.
+        value: Show only votes with this value (yes, no, super, or skip), or None for all of them.
 
     Returns:
         The review page, the window page outside the window, or a redirect to / without a voter.
-        Status codes: 200, 303.
+        Status codes: 200, 303, 422 (an unknown filter).
     """
-    return voter_page(request, context, session, now, "review.html")
+
+    def review_data(voter: Voter) -> dict[str, object]:
+        """List what the page shows for one voter.
+
+        Args:
+            voter: The voter the cookie names.
+
+        Returns:
+            The votes to list, the choices for each kind of card, and the filter in use.
+        """
+        items = list_votes(session, context.content, context.lookup, voter, value)
+        return {"items": items, "choices": CHOICES, "selected": value}
+
+    return voter_page(request, context, session, now, "review.html", review_data)
+
+
+@router.get("/privacy")
+def privacy_page(request: Request, context: ContextDep) -> Response:
+    """Show the privacy note, which needs no cookie and works in every voting window.
+
+    Args:
+        request: The request.
+        context: The app's startup objects.
+
+    Returns:
+        The privacy note. Status code: 200.
+    """
+    config = context.content.config
+    return context.templates.TemplateResponse(
+        request,
+        "privacy.html",
+        {
+            "delete_days": config.delete_ip_hashes_after_days,
+            "has_closing_time": config.closes_at is not None,
+            "cookie_days_after_closing": COOKIE_DAYS_AFTER_CLOSING,
+            "cookie_days_open_ended": COOKIE_DAYS_WHEN_OPEN_ENDED,
+            "repository_url": REPOSITORY_URL,
+        },
+    )
 
 
 def vote_error(error: VoteError, session: Session, context: AppContext, voter: Voter) -> ApiError:
@@ -248,7 +318,7 @@ def put_vote(  # noqa: PLR0913
     body: VoteIn,
     request: Request,
     response: Response,
-    voter: ApiVoter,
+    voter: VoteVoter,
     session: SessionDep,
     context: ContextDep,
     now: NowDep,
@@ -262,7 +332,7 @@ def put_vote(  # noqa: PLR0913
         body: The vote.
         request: The request, for the cookie token.
         response: The response, for the refreshed cookie.
-        voter: The voter, after the origin, window, and cookie checks.
+        voter: The voter, after the origin, window, cookie, and vote limit checks.
         session: The request's session.
         context: The app's startup objects.
         now: The current time.
@@ -271,7 +341,7 @@ def put_vote(  # noqa: PLR0913
         The deck state after the vote.
         Status codes: 200, 401 (no valid cookie), 403 (another site, or outside the voting window),
         404 (unknown card), 409 (card_not_current, or super_votes_spent with the picks),
-        422 (an invalid value, or a skip on a question).
+        422 (an invalid value, or a skip on a question), 429 (over votes_per_minute, with Retry-After).
     """
     try:
         state = record_vote(session, context.content, context.lookup, voter, card_id, body.value, now)

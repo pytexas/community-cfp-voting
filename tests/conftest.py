@@ -1,16 +1,23 @@
 """Shared fixtures: a temporary database, content, voters, and a settable clock."""
 
 import hashlib
+import json
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.testclient import TestClient
 
+from cfp_voting.app import create_app
 from cfp_voting.content.models import Content, Question, Talk, VotingConfig
 from cfp_voting.database import Base, create_database_engine
+from cfp_voting.settings import Settings
 from cfp_voting.voting.models import Voter
+from tests.voting.web import CLIENT_ADDRESS, KEEP_UNDER_LIMITS, KEY, TALK_CODES
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -195,3 +202,85 @@ def make_voter(clock: Clock) -> Callable[..., Voter]:
         return voter
 
     return build
+
+
+@pytest.fixture
+def make_client(
+    tmp_path: Path, database_path: Path, engine: Engine, clock: Clock
+) -> Iterator[Callable[..., TestClient]]:
+    """Provide a function that starts the real app on invented files and returns a test client.
+
+    The client sends requests from a documentation address over HTTPS, so Secure cookies come
+    back, and it shares the test clock and the test database.
+
+    Args:
+        tmp_path: Pytest's temporary directory, where the data files go.
+        database_path: The database file, whose tables the engine fixture already created.
+        engine: Held so the tables exist before the app starts.
+        clock: The test clock the app reads.
+
+    Yields:
+        The factory. Every client it made is closed when the test ends.
+    """
+    stack = ExitStack()
+
+    def build(
+        opens_at: str = "2027-03-01T00:00:00Z",
+        closes_at: str = "2027-03-15T00:00:00Z",
+        talks: list[dict[str, object]] | None = None,
+        questions_toml: str = "",
+        raise_server_exceptions: bool = True,
+        numbers: dict[str, int] | None = None,
+        trusted_proxies: list[str] | None = None,
+        client_address: tuple[str, int] = CLIENT_ADDRESS,
+        base_url: str = "https://testserver",
+    ) -> TestClient:
+        """Write the data files, build the app, and start a client on it.
+
+        Args:
+            opens_at: The opening time as text, or an empty string for blank.
+            closes_at: The closing time as text, or an empty string for blank.
+            talks: The talk entries, or None for eight invented talks coded ZQ-001 and up.
+            questions_toml: Extra TOML, normally [[questions]] tables, added to the config.
+            raise_server_exceptions: Whether an unhandled error in the app fails the test.
+            numbers: Config keys with whole-number values, such as requests_per_minute. The three
+                rate limits default to KEEP_UNDER_LIMITS, so tests that make many requests from
+                one address are never refused. Pass a small number to test a limit.
+            trusted_proxies: Addresses or networks whose X-Forwarded headers the app believes.
+            client_address: The address and port the app sees as the connecting peer.
+            base_url: The URL the client sends requests to, whose scheme the app sees.
+
+        Returns:
+            A started client for the app.
+        """
+        entries = talks or [
+            {"code": code, "title": f"Invented Talk {number}", "description": f"About topic {number}."}
+            for number, code in enumerate(TALK_CODES, start=1)
+        ]
+        talks_path = tmp_path / "talks.json"
+        talks_path.write_text(json.dumps(entries), encoding="utf-8")
+        config_path = tmp_path / "config.toml"
+        number_lines = "".join(f"{key} = {value}\n" for key, value in {**KEEP_UNDER_LIMITS, **(numbers or {})}.items())
+        config_path.write_text(
+            f'opens_at = "{opens_at}"\ncloses_at = "{closes_at}"\n{number_lines}{questions_toml}', encoding="utf-8"
+        )
+
+        settings = Settings(
+            ip_hash_key=SecretStr(KEY),
+            dashboard_password=SecretStr("not-a-real-password"),
+            database_path=database_path,
+            talks_path=talks_path,
+            config_path=config_path,
+            trusted_proxies=trusted_proxies or [],
+        )
+        client = TestClient(
+            create_app(settings, clock.now),
+            base_url=base_url,
+            client=client_address,
+            raise_server_exceptions=raise_server_exceptions,
+            follow_redirects=False,
+        )
+        return stack.enter_context(client)
+
+    yield build
+    stack.close()

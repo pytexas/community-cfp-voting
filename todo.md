@@ -26,8 +26,8 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 
 - [x] Step 1: Build the app, Start, and the voting window pages
 - [x] Step 2: Add the voting API
-- [ ] Step 3: Apply the limits to requests
-- [ ] Step 4: Add the review page and privacy note
+- [x] Step 3: Apply the limits to requests
+- [x] Step 4: Add the review page and privacy note
 
 ## Section 5: Voter Interface
 

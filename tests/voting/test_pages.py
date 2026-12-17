@@ -5,11 +5,20 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from cfp_voting.content.exceptions import ContentError
 from cfp_voting.voting.models import Voter
-from tests.voting.web import COOKIE_NAME, OTHER_ORIGIN, SAME_ORIGIN, TALK_CODES, cookie_expiry
+from tests.voting.web import (
+    COOKIE_NAME,
+    OTHER_ORIGIN,
+    SAME_ORIGIN,
+    TALK_CODES,
+    cast_current,
+    cookie_expiry,
+    parse_page,
+    voter_count,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -18,19 +27,6 @@ if TYPE_CHECKING:
     from starlette.testclient import TestClient
 
     from tests.conftest import Clock
-
-
-def voter_count(session_factory: sessionmaker[Session]) -> int:
-    """Count the voters in the database.
-
-    Args:
-        session_factory: The factory for the test database.
-
-    Returns:
-        The number of voter rows.
-    """
-    with session_factory() as session:
-        return session.scalar(select(func.count()).select_from(Voter)) or 0
 
 
 class TestStartPage:
@@ -252,8 +248,8 @@ class TestPageAssets:
 
         assert references
         for reference in references:
-            assert reference.startswith("/static/"), reference
             assert client.get(reference).status_code == 200, reference
+            assert reference.startswith(("/static/", "/privacy")), reference
 
 
 class TestHealth:
@@ -293,6 +289,145 @@ class TestHealth:
 
         with session_factory() as session:
             assert session.scalar(select(Voter.ip_hash)) is not None
+
+
+QUESTION = '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\nafter = 1\n'
+TALK_CONTROLS = [("yes", "I'd go"), ("no", "Not for me"), ("super", "Can't miss it"), ("skip", "Skip")]
+QUESTION_CONTROLS = [("yes", "Yes"), ("no", "No"), ("super", "Super yes")]
+
+
+def controls_by_card(html: str) -> dict[str, list[tuple[str, str]]]:
+    """Collect the change controls on a review page.
+
+    Args:
+        html: The page source.
+
+    Returns:
+        Each card's public ID, with its controls as value and label pairs in page order.
+    """
+    controls: dict[str, list[tuple[str, str]]] = {}
+    for attributes, label in parse_page(html).buttons:
+        card_id, value = attributes.get("data-card-id"), attributes.get("data-value")
+        if card_id is not None and value is not None:
+            controls.setdefault(card_id, []).append((value, label))
+    return controls
+
+
+def pressed_values(html: str) -> dict[str, str]:
+    """Find the control that shows each card's current vote.
+
+    Args:
+        html: The page source.
+
+    Returns:
+        Each card's public ID with the value of its pressed control.
+    """
+    pressed: dict[str, str] = {}
+    for attributes, _label in parse_page(html).buttons:
+        card_id, value = attributes.get("data-card-id"), attributes.get("data-value")
+        if attributes.get("aria-pressed") == "true" and card_id is not None and value is not None:
+            pressed[card_id] = value
+    return pressed
+
+
+class TestReviewPage:
+    """The page where a voter reads their votes and changes them."""
+
+    def test_every_vote_is_listed_with_the_decks_controls_for_its_card(
+        self, make_client: Callable[..., TestClient]
+    ) -> None:
+        client = make_client(questions_toml=QUESTION)
+        client.post("/start", headers=SAME_ORIGIN)
+        talk_id, talk_title = cast_current(client, "yes")
+        question_id, question_title = cast_current(client, "super")
+
+        response = client.get("/review")
+
+        assert response.status_code == 200
+        page_text = parse_page(response.text).text
+        assert talk_title in page_text
+        assert question_title in page_text
+        assert controls_by_card(response.text) == {talk_id: TALK_CONTROLS, question_id: QUESTION_CONTROLS}
+        assert pressed_values(response.text) == {talk_id: "yes", question_id: "super"}
+
+    def test_a_control_changes_the_vote_through_the_voting_route(self, make_client: Callable[..., TestClient]) -> None:
+        client = make_client()
+        client.post("/start", headers=SAME_ORIGIN)
+        talk_id, _title = cast_current(client, "yes")
+
+        change = client.put(f"/api/votes/{talk_id}", json={"value": "no"}, headers=SAME_ORIGIN)
+
+        assert change.status_code == 200
+        assert pressed_values(client.get("/review").text) == {talk_id: "no"}
+
+    def test_a_filter_shows_only_votes_with_that_value(self, make_client: Callable[..., TestClient]) -> None:
+        client = make_client()
+        client.post("/start", headers=SAME_ORIGIN)
+        yes_id, yes_title = cast_current(client, "yes")
+        super_id, super_title = cast_current(client, "super")
+        skip_id, _skip_title = cast_current(client, "skip")
+
+        response = client.get("/review", params={"value": "super"})
+
+        assert set(controls_by_card(response.text)) == {super_id}
+        assert super_title in parse_page(response.text).text
+        assert yes_title not in parse_page(response.text).text
+        assert set(controls_by_card(client.get("/review", params={"value": "skip"}).text)) == {skip_id}
+        assert set(controls_by_card(client.get("/review").text)) == {yes_id, super_id, skip_id}
+
+    def test_an_unknown_filter_returns_422(self, make_client: Callable[..., TestClient]) -> None:
+        client = make_client()
+        client.post("/start", headers=SAME_ORIGIN)
+
+        assert client.get("/review", params={"value": "maybe"}).status_code == 422
+
+    def test_a_voter_with_no_votes_is_told_and_linked_back_to_voting(
+        self, make_client: Callable[..., TestClient]
+    ) -> None:
+        client = make_client()
+        client.post("/start", headers=SAME_ORIGIN)
+
+        page = parse_page(client.get("/review").text)
+
+        assert "You have no votes here yet." in page.text
+        assert ("a", {"href": "/vote"}) in [(tag, {"href": attributes.get("href")}) for tag, attributes in page.tags]
+
+    def test_one_voters_page_never_shows_another_voters_cards(self, make_client: Callable[..., TestClient]) -> None:
+        client = make_client()
+        client.post("/start", headers=SAME_ORIGIN)
+        own_id, _own_title = cast_current(client, "yes")
+        own_cookie = client.cookies[COOKIE_NAME]
+        client.cookies.clear()
+        client.post("/start", headers=SAME_ORIGIN)
+        other_votes = [cast_current(client, "yes") for _ in range(3)]
+        client.cookies.clear()
+
+        response = client.get("/review", headers={"Cookie": f"{COOKIE_NAME}={own_cookie}"})
+
+        assert set(controls_by_card(response.text)) == {own_id}
+        page_text = parse_page(response.text).text
+        for other_id, other_title in other_votes:
+            if other_id != own_id:
+                assert other_title not in page_text
+
+    def test_a_title_with_html_in_it_is_escaped(self, make_client: Callable[..., TestClient]) -> None:
+        talks: list[dict[str, object]] = [{"code": "ZQ-001", "title": "<script>x</script>", "description": "Text"}]
+        client = make_client(talks=talks)
+        client.post("/start", headers=SAME_ORIGIN)
+        cast_current(client, "yes")
+
+        response = client.get("/review")
+
+        assert "&lt;script&gt;x&lt;/script&gt;" in response.text
+        assert "<script>x" not in response.text
+
+    def test_without_a_voter_it_redirects_to_the_start_page(self, make_client: Callable[..., TestClient]) -> None:
+        client = make_client()
+
+        response = client.get("/review")
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/"
 
 
 class TestStartup:

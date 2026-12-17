@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Privacy - PyTexas 2027 Community Voting{% endblock %}
+{% block content %}
+<h1 class="mb-4 text-3xl font-bold">Privacy</h1>
+<p class="mb-6">This note says what the voting site keeps about you, in plain words.
+  The site has no accounts, asks for no name or email, and has no analytics, trackers, or requests to other sites.</p>
+
+<h2 class="mb-2 text-xl font-bold">A Random ID</h2>
+<p class="mb-6">When you press Start, your browser gets a random ID in a cookie.
+  The site stores only a scrambled copy of it, and uses it to remember your votes and where you left off.
+  The site also records when you pressed Start and when you last visited, and keeps both with your votes.
+  It is the only cookie, and the site needs it to work, so there is no cookie banner.
+  The cookie expires {{ cookie_days_after_closing }} days after voting closes.
+  If voting has no closing time, it expires {{ cookie_days_open_ended }} days after you last voted or started.</p>
+
+<h2 class="mb-2 text-xl font-bold">Your Votes</h2>
+<p class="mb-6">The site saves each answer you give, each skip, and when you gave it, along with the order of your cards.
+  Your votes are kept.
+  If you undo a vote, it is deleted.
+  They are tied to the random ID and not to your name, because the site does not know your name.</p>
+
+<h2 class="mb-2 text-xl font-bold">Your IP Address</h2>
+<p class="mb-6">The site scrambles your IP address with a secret key and keeps the result, not the address.
+  Scrambled is not anonymous: someone who held the key and guessed your address could check the guess.
+  The site uses the scrambled address to notice when many voters come from one address, and to slow down a flood of requests.
+  A voter who shares an address with many others, or who votes faster than a person can read, gets a mark for the organizers.
+  The mark stays after the address is gone.
+  The app does not write addresses to its logs.</p>
+<p class="mb-6">
+  {% if has_closing_time %}
+  The scrambled address is deleted {{ delete_days }} day{{ "" if delete_days == 1 else "s" }} after voting closes.
+  {% else %}
+  Voting has no closing time yet, so the scrambled address is not deleted until one is set.
+  {% endif %}
+</p>
+
+<h2 class="mb-2 text-xl font-bold">The Talks</h2>
+<p class="mb-6">Names and contact details were removed from the talk proposals.
+  You may still recognize a project or a talk, and so may its author.</p>
+
+<h2 class="mb-2 text-xl font-bold">The Results</h2>
+<p class="mb-6">The organizers use the results as one data point.
+  They do not decide the program.</p>
+
+<h2 class="mb-2 text-xl font-bold">The Code</h2>
+<p>The code for this site is public at <a href="{{ repository_url }}" class="underline">{{ repository_url }}</a>.</p>
+{% endblock %}

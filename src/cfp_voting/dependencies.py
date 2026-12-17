@@ -13,10 +13,10 @@ from fastapi import Depends, Request  # noqa: TC002  (FastAPI reads the dependen
 from sqlalchemy.orm import Session, sessionmaker  # noqa: TC002  (read by the dependency annotations)
 from starlette.templating import Jinja2Templates  # noqa: TC002  (read by the AppContext annotations)
 
-from cfp_voting.abuse.service import hash_address
+from cfp_voting.abuse.limiter import SlidingWindowLimiter  # noqa: TC001  (read by the AppContext annotations)
 from cfp_voting.content.models import Content, VotingStatus  # noqa: TC001  (read at runtime)
 from cfp_voting.content.service import voting_status
-from cfp_voting.errors import ApiError, ErrorOut
+from cfp_voting.errors import ApiError, ErrorOut, rate_limit_error
 from cfp_voting.settings import Settings  # noqa: TC001  (read by the AppContext annotations)
 from cfp_voting.voting.cards import CardLookup  # noqa: TC001  (read by the AppContext annotations)
 from cfp_voting.voting.models import Voter  # noqa: TC001  (read by the dependency annotations)
@@ -41,6 +41,9 @@ class AppContext:
         clock: Reads the current time, with a UTC offset. Tests pass a settable one.
         rng: The random source for shuffling a new voter's cards.
         templates: The page templates.
+        vote_limiter: Counts each voter's votes, keyed by voter ID.
+        address_limiter: Counts each address's requests, keyed by address hash.
+        start_limiter: Counts each address's new voters, keyed by address hash.
     """
 
     settings: Settings
@@ -50,6 +53,9 @@ class AppContext:
     clock: Callable[[], datetime]
     rng: Random
     templates: Jinja2Templates
+    vote_limiter: SlidingWindowLimiter
+    address_limiter: SlidingWindowLimiter
+    start_limiter: SlidingWindowLimiter
 
 
 def get_context(request: Request) -> AppContext:
@@ -103,19 +109,20 @@ SessionDep = Annotated[Session, Depends(get_session, scope="function")]
 NowDep = Annotated[datetime, Depends(get_now)]
 
 
-def get_ip_hash(request: Request, context: ContextDep) -> str:
-    """Hash the client address, which is never stored or logged in the clear.
+def get_ip_hash(request: Request) -> str:
+    """Read the client address hash that the address limit middleware made for this request.
+
+    The address is hashed once, there, after the proxy middleware has put the visitor's real
+    address in place. It is never stored or logged in the clear.
 
     Args:
         request: The request.
-        context: The app's startup objects.
 
     Returns:
         The address hash, or an empty string when the request has no client address.
     """
-    if request.client is None:
-        return ""
-    return hash_address(request.client.host, context.settings.ip_hash_key.get_secret_value())
+    ip_hash: str = request.state.ip_hash
+    return ip_hash
 
 
 IpHashDep = Annotated[str, Depends(get_ip_hash)]
@@ -213,3 +220,29 @@ def api_voter(
 
 
 ApiVoter = Annotated[Voter, Depends(api_voter)]
+
+
+def vote_voter(voter: ApiVoter, context: ContextDep, now: NowDep) -> Voter:
+    """Count one vote against the voter's limit, after the three API checks.
+
+    Only routes that save a vote use this, so the deck and undo never count. The limit is the
+    last check: same origin, then the voting window, then the voter, then the limit.
+
+    Args:
+        voter: The voter, after the origin, window, and cookie checks.
+        context: The app's startup objects.
+        now: The current time.
+
+    Returns:
+        The same voter.
+
+    Raises:
+        ApiError: 429 "rate_limited" with Retry-After when the voter is over votes_per_minute.
+    """
+    wait = context.vote_limiter.check(str(voter.id), now)
+    if wait is not None:
+        raise rate_limit_error(wait)
+    return voter
+
+
+VoteVoter = Annotated[Voter, Depends(vote_voter)]

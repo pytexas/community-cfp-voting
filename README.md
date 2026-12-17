@@ -21,9 +21,12 @@ It runs on `talks.example.json` and a temporary copy of `config.example.toml` wi
 The database, the `IP_HASH_KEY`, and the `DASHBOARD_PASSWORD` are throwaway values, so it needs no setup and never touches `data/`.
 It removes the temporary files when you stop it.
 
-The voter pages are `/`, `/vote`, and `/review`, and the API is `GET /api/deck`, `PUT /api/votes/{card_id}`, and `POST /api/undo`.
+The voter pages are `/`, `/vote`, `/review`, and `/privacy`, and the API is `GET /api/deck`, `PUT /api/votes/{card_id}`, and `POST /api/undo`.
 `GET /health` reports that the app is up, and it also deletes IP hashes once they are due.
 Every API route checks, in this order, that the request comes from this site, that voting is open, and that the cookie names a voter.
+`PUT /api/votes/{card_id}` then checks the voter's vote limit.
+`/review` lists the voter's votes, and `/review?value=yes`, `no`, `super`, or `skip` shows one kind.
+`/privacy` is the privacy note, and every page links to it.
 
 ## Frontend Assets
 
@@ -61,6 +64,22 @@ Copy `.env.example` to `.env` for local development.
 
 The app refuses to start without `IP_HASH_KEY` and `DASHBOARD_PASSWORD`.
 
+### TRUSTED_PROXIES
+
+The app runs behind a reverse proxy such as Caddy, so the connecting address is the proxy's.
+Set `TRUSTED_PROXIES` to the proxy's address or network, for example `172.16.0.0/12` for Docker's default networks.
+The app then takes the visitor's address from `X-Forwarded-For` and the scheme from `X-Forwarded-Proto`, but only on a request that arrives from one of those addresses.
+Every other request keeps its own address and scheme, and its forwarded headers are ignored.
+
+When `TRUSTED_PROXIES` is missing, every visitor looks like the proxy:
+
+- All visitors share one `requests_per_minute` count, so a busy minute refuses real voters with 429.
+- All voters share one `starts_per_hour` count and one IP hash, so most of them are flagged as sharing an address.
+- The Origin check sees `http` and refuses every Start and vote with 403, because the browser's Origin is `https`.
+
+`python -m cfp_voting` turns uvicorn's own proxy handling off, because uvicorn would trust any address.
+The app wraps itself in the same middleware with only your addresses trusted.
+
 ### config.toml
 
 Every key is optional.
@@ -75,9 +94,13 @@ An unknown key stops the app from starting, so a typo is never ignored.
 | `voters_per_ip` | 10 | Voters per IP hash that count normally |
 | `delete_ip_hashes_after_days` | 7 | Days after `closes_at` before IP hashes are deleted |
 | `votes_per_minute` | 60 | Votes one voter may send each minute |
-| `requests_per_minute` | 600 | Requests one IP address may make each minute |
+| `requests_per_minute` | 600 | Requests one IP address may make each minute, not counting static files and `/health` |
 | `starts_per_hour` | 60 | New voters one IP address may start each hour |
 | `dashboard_failures_per_minute` | 10 | Failed dashboard logins one IP address gets each minute |
+
+A request over a limit gets 429 with a `Retry-After` header in whole seconds.
+An API request gets `{"error": "rate_limited"}`, and a page gets a short page that asks the voter to wait.
+The limits live in memory, so the app runs as one process and a restart clears the counts.
 
 Write a time as a TOML date-time with a UTC offset, such as `2027-03-01T09:00:00-06:00`, or as a quoted string.
 A time without an offset stops the app from starting, and so does a number or digits-only text, which would otherwise read as a Unix timestamp.

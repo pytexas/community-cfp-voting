@@ -1,5 +1,30 @@
 {% extends "base.html" %}
+{% block title %}Your Votes - PyTexas 2027 Community Voting{% endblock %}
 {% block content %}
 <h1 class="mb-4 text-3xl font-bold">Your Votes</h1>
-<p>Your votes will be listed here.</p>
+<p class="mb-4"><a href="/vote" class="underline">Back to voting</a></p>
+<nav aria-label="Filter your votes" class="mb-6 flex flex-wrap gap-2">
+  <a href="/review" class="min-h-11 rounded-lg border px-4 py-2"{% if selected is none %} aria-current="page"{% endif %}>All</a>
+  {% for choice in choices["talk"] %}
+  <a href="/review?value={{ choice.value }}" class="min-h-11 rounded-lg border px-4 py-2"{% if selected == choice.value %} aria-current="page"{% endif %}>{{ choice.label }}</a>
+  {% endfor %}
+</nav>
+{% if items %}
+<ul class="space-y-4">
+  {% for item in items %}
+  <li class="card rounded-lg p-4">
+    {% if item.card.kind == "question" %}<p class="text-sm font-bold">Question from the organizers</p>{% endif %}
+    <h2 class="text-lg font-bold">{{ item.card.title }}</h2>
+    <div role="group" aria-label="Change your vote on {{ item.card.title }}" class="mt-3 flex flex-wrap gap-2">
+      {% for choice in choices[item.card.kind] %}
+      <button type="button" data-card-id="{{ item.card.public_id }}" data-value="{{ choice.value }}" aria-pressed="{{ 'true' if choice.value == item.value else 'false' }}" class="min-h-11 min-w-11 rounded-lg border px-4 py-2 aria-pressed:bg-orange aria-pressed:text-ink">{{ choice.label }}</button>
+      {% endfor %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>You have no votes here yet.</p>
+<p class="mt-4"><a href="/vote" class="underline">Go back to voting</a></p>
+{% endif %}
 {% endblock %}

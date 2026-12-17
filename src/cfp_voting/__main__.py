@@ -17,7 +17,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     """Start the server.
 
     One worker only, because the rate limits live in memory. The access log is off, because
-    it would hold client addresses.
+    it would hold client addresses. uvicorn's own proxy handling is off, because it would trust
+    any address: create_app wraps the app in a proxy middleware that trusts only TRUSTED_PROXIES.
 
     Args:
         argv: The command line arguments, or None to read them from sys.argv.

@@ -1,7 +1,7 @@
 """Build the FastAPI app."""
 
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from random import SystemRandom
 from typing import TYPE_CHECKING
@@ -10,7 +10,10 @@ from fastapi import FastAPI
 from sqlalchemy.orm import sessionmaker
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from cfp_voting.abuse.limiter import SlidingWindowLimiter
+from cfp_voting.abuse.middleware import AddressLimitMiddleware
 from cfp_voting.abuse.router import router as abuse_router
 from cfp_voting.content.service import load_content
 from cfp_voting.database import create_database_engine
@@ -41,6 +44,12 @@ def create_app(settings: Settings, clock: Callable[[], datetime] = utc_now) -> F
 
     The app does not create tables: run the migrations first. It runs as one process, because
     the rate limits live in memory.
+
+    Two middlewares wrap the routes. The address limit is inside, and uvicorn's proxy headers
+    middleware is outermost, so the limit, the same-origin check, and the address hash all see
+    the visitor's address and scheme. The proxy middleware believes X-Forwarded-For and
+    X-Forwarded-Proto only from the addresses in TRUSTED_PROXIES. uvicorn's own proxy handling
+    must stay off (see __main__), because it would trust every address.
 
     Args:
         settings: The environment settings.
@@ -75,6 +84,7 @@ def create_app(settings: Settings, clock: Callable[[], datetime] = utc_now) -> F
         lifespan=lifespan,
         exception_handlers={ApiError: handle_api_error},
     )
+    config = content.config
     app.state.context = AppContext(
         settings=settings,
         content=content,
@@ -83,8 +93,13 @@ def create_app(settings: Settings, clock: Callable[[], datetime] = utc_now) -> F
         clock=clock,
         rng=SystemRandom(),
         templates=Jinja2Templates(directory=PACKAGE_DIRECTORY / "templates"),
+        vote_limiter=SlidingWindowLimiter(config.votes_per_minute, timedelta(minutes=1)),
+        address_limiter=SlidingWindowLimiter(config.requests_per_minute, timedelta(minutes=1)),
+        start_limiter=SlidingWindowLimiter(config.starts_per_hour, timedelta(hours=1)),
     )
     app.mount("/static", StaticFiles(directory=PACKAGE_DIRECTORY / "static"), name="static")
     app.include_router(voting_router)
     app.include_router(abuse_router)
+    app.add_middleware(AddressLimitMiddleware, context=app.state.context)
+    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxies)
     return app

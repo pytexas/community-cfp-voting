@@ -1,8 +1,10 @@
-"""The error body every API route returns, and the exception that carries it."""
+"""The error body every API route returns, the exception that carries it, and the 429 refusals."""
 
 from fastapi import Request  # noqa: TC002  (FastAPI reads the handler's annotations at runtime)
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.responses import Response  # noqa: TC002  (the return type of rate_limited_page)
+from starlette.templating import Jinja2Templates  # noqa: TC002  (read by rate_limited_page's annotations)
 
 
 class ErrorOut(BaseModel):
@@ -52,3 +54,31 @@ async def handle_api_error(request: Request, error: ApiError) -> JSONResponse:
         A JSON response with the error's status, body, and headers.
     """
     return JSONResponse(error.body.model_dump(mode="json"), status_code=error.status_code, headers=error.headers)
+
+
+def rate_limit_error(wait: int) -> ApiError:
+    """Build the refusal for a request over a limit.
+
+    Args:
+        wait: The whole seconds until the next request would be allowed.
+
+    Returns:
+        A 429 error with the body {"error": "rate_limited"} and a Retry-After header.
+    """
+    return ApiError(429, ErrorOut(error="rate_limited"), {"Retry-After": str(wait)})
+
+
+def rate_limited_page(request: Request, templates: Jinja2Templates, wait: int) -> Response:
+    """Build the page a person sees when a page load or Start is over a limit.
+
+    Args:
+        request: The request that was refused.
+        templates: The page templates.
+        wait: The whole seconds until the next request would be allowed.
+
+    Returns:
+        A 429 page that asks the voter to wait, with a Retry-After header.
+    """
+    return templates.TemplateResponse(
+        request, "rate_limited.html", {"wait": wait}, status_code=429, headers={"Retry-After": str(wait)}
+    )
