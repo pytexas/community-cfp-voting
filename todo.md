@@ -4,8 +4,8 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 
 ## Section 1: Foundation
 
-- [ ] Step 1: Scaffold the project
-- [ ] Step 2: Fetch frontend assets and add the branding
+- [x] Step 1: Scaffold the project
+- [x] Step 2: Fetch frontend assets and add the branding
 - [ ] Step 3: Load and validate talks and config
 - [ ] Step 4: Set up the database and migrations
 

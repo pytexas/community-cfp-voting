@@ -228,3 +228,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# App
+src/cfp_voting/static/generated/
+*.sqlite3
+*.sqlite3-*
+.tools/

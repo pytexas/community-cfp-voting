@@ -1,0 +1,59 @@
+@import "tailwindcss";
+@source "../templates";
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("inter-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("inter-700.woff2") format("woff2");
+}
+
+@theme static {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --color-peach: #fcbb77;
+  --color-orange: #f79227;
+  --color-pink: #d92849;
+  --color-red: #a61e38;
+  --color-sage: #879b6b;
+  --color-green: #687659;
+  --color-green-dark: #4f5a44;
+  --color-cream: #fafaf8;
+  --color-ink: #2b2520;
+  --color-night: #14100e;
+  --color-night-surface: #1f1915;
+}
+
+/* Light is the default; the device setting switches to the night palette. */
+:root {
+  --page-background: var(--color-cream);
+  --page-text: var(--color-ink);
+  --card-background: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page-background: var(--color-night);
+    --page-text: var(--color-cream);
+    --card-background: var(--color-night-surface);
+  }
+}
+
+body {
+  background-color: var(--page-background);
+  color: var(--page-text);
+  font-family: var(--font-sans);
+}
+
+.card {
+  background-color: var(--card-background);
+}
