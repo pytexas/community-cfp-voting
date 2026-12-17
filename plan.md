@@ -867,8 +867,8 @@ These decisions apply to every step.
 
 ```text
 1. Scope:
-   - Artifact(s): .github/workflows/ci.yml, .github/dependabot.yml
-   - Desired end state: every pull request runs the same checks as `just check`, and builds the image
+   - Artifact(s): .github/workflows/ci.yml, .github/dependabot.yml, pyproject.toml, uv.lock, justfile, tests/browser/conftest.py
+   - Desired end state: every pull request runs the same checks as `just check`, and builds the image; the browser tests run in parallel locally and in CI
 
 2. Tooling:
    - Skills: python:python (references/toolchain.md, Application CI and Security)
@@ -876,6 +876,11 @@ These decisions apply to every step.
    - External: GitHub Actions
 
 3. Do the work:
+   - Run the browser tests in parallel, as the owner asked, before writing the workflow:
+     - Add pytest-xdist with `uv add --dev`, and have the `check` recipe run the tests with a fixed number of workers that suits a 4 core laptop
+     - Give each worker its own server port, database, and temporary folder, and compile app.css only once for all of them
+     - Run the full suite 5 times in parallel, and write the time before and after in the commit body
+     - If a timing test fails under load, use fewer workers or keep those tests on one worker; never add sleeps or retries, and never skip a test
    - Create ci.yml from the canonical application workflow, adding the WeasyPrint system packages, `just assets`, and `uv run playwright install --with-deps chromium`
    - Add the pip-audit step and the docker build
    - Create dependabot.yml from the canonical block
