@@ -22,6 +22,22 @@ check:
 migrate:
     uv run alembic upgrade head
 
+# Run the app on the example files with voting open, a throwaway database, and throwaway secrets.
+dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    workdir="$(mktemp -d)"
+    trap 'rm -rf "$workdir"' EXIT
+    sed -e 's/^opens_at = .*/opens_at = 2020-01-01T00:00:00Z/' -e 's/^closes_at = .*/closes_at = ""/' \
+        config.example.toml > "$workdir/config.toml"
+    export IP_HASH_KEY="dev-only-key-not-a-secret-0123456789"
+    export DASHBOARD_PASSWORD="dev-only-password"
+    export DATABASE_PATH="$workdir/votes.sqlite3"
+    export TALKS_PATH="talks.example.json"
+    export CONFIG_PATH="$workdir/config.toml"
+    uv run alembic upgrade head
+    uv run python -m cfp_voting
+
 fmt:
     uv run ruff format .
     uv run ruff check --fix .

@@ -2,6 +2,7 @@
 
 import hashlib
 import secrets
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -23,10 +24,12 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from cfp_voting.content.models import Content
+    from cfp_voting.content.models import Content, VotingConfig
     from cfp_voting.voting.cards import CardLookup
 
 TOKEN_BYTES = 32
+COOKIE_DAYS_AFTER_CLOSING = 30
+COOKIE_DAYS_WHEN_OPEN_ENDED = 180
 
 
 def hash_token(token: str) -> str:
@@ -39,6 +42,24 @@ def hash_token(token: str) -> str:
         The SHA-256 of the token, as 64 hex characters.
     """
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def cookie_expiry(config: VotingConfig, now: datetime) -> datetime:
+    """Say when the voter's cookie should expire.
+
+    The cookie outlives voting by 30 days, so a voter can still come back to a closed site and
+    be thanked. With no closing time it lasts 180 days from now, and each vote moves that out.
+
+    Args:
+        config: The voting config, for closes_at.
+        now: The current time, with a UTC offset.
+
+    Returns:
+        The expiry, with a UTC offset.
+    """
+    if config.closes_at is None:
+        return now + timedelta(days=COOKIE_DAYS_WHEN_OPEN_ENDED)
+    return config.closes_at + timedelta(days=COOKIE_DAYS_AFTER_CLOSING)
 
 
 def start_voter(session: Session, content: Content, now: datetime, rng: Random, ip_hash: str) -> tuple[Voter, str]:

@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="mb-4 text-3xl font-bold">Voting Opens Soon</h1>
+<p>Voting is not open yet.{% if opens_at %} It opens on {{ opens_at }}.{% endif %}</p>
+{% endblock %}

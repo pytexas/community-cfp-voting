@@ -1,0 +1,90 @@
+"""Build the FastAPI app."""
+
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from random import SystemRandom
+from typing import TYPE_CHECKING
+
+from fastapi import FastAPI
+from sqlalchemy.orm import sessionmaker
+from starlette.staticfiles import StaticFiles
+from starlette.templating import Jinja2Templates
+
+from cfp_voting.abuse.router import router as abuse_router
+from cfp_voting.content.service import load_content
+from cfp_voting.database import create_database_engine
+from cfp_voting.dependencies import AppContext
+from cfp_voting.errors import ApiError, handle_api_error
+from cfp_voting.voting.cards import CardLookup
+from cfp_voting.voting.router import router as voting_router
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable
+
+    from cfp_voting.settings import Settings
+
+PACKAGE_DIRECTORY = Path(__file__).parent
+
+
+def utc_now() -> datetime:
+    """Read the real clock.
+
+    Returns:
+        The current time in UTC.
+    """
+    return datetime.now(UTC)
+
+
+def create_app(settings: Settings, clock: Callable[[], datetime] = utc_now) -> FastAPI:
+    """Load the content, open the database, and build the app.
+
+    The app does not create tables: run the migrations first. It runs as one process, because
+    the rate limits live in memory.
+
+    Args:
+        settings: The environment settings.
+        clock: Reads the current time. Tests pass a settable one.
+
+    Returns:
+        The app, with its docs and OpenAPI routes turned off.
+
+    Raises:
+        ContentError: When talks.json or config.toml cannot be used, so a bad file stops the app at startup.
+    """
+    content = load_content(settings.talks_path, settings.config_path)
+    engine = create_database_engine(settings.database_path)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        """Close the database connections when the app stops.
+
+        Args:
+            app: The app. Not read.
+
+        Yields:
+            Control to the running app.
+        """
+        yield
+        engine.dispose()
+
+    app = FastAPI(
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+        exception_handlers={ApiError: handle_api_error},
+    )
+    app.state.context = AppContext(
+        settings=settings,
+        content=content,
+        lookup=CardLookup(content, settings.ip_hash_key.get_secret_value()),
+        session_factory=sessionmaker(bind=engine),
+        clock=clock,
+        rng=SystemRandom(),
+        templates=Jinja2Templates(directory=PACKAGE_DIRECTORY / "templates"),
+    )
+    app.mount("/static", StaticFiles(directory=PACKAGE_DIRECTORY / "static"), name="static")
+    app.include_router(voting_router)
+    app.include_router(abuse_router)
+    return app

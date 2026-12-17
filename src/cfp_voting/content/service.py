@@ -3,6 +3,7 @@
 import json
 import tomllib
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from markdown_it import MarkdownIt
 from pydantic import ValidationError
@@ -151,6 +152,26 @@ def voting_status(config: VotingConfig, now: datetime) -> VotingStatus:
     if config.closes_at is not None and now >= config.closes_at:
         return VotingStatus.CLOSED
     return VotingStatus.OPEN
+
+
+CENTRAL = ZoneInfo("America/Chicago")
+
+
+def format_central(moment: datetime) -> str:
+    """Write a moment in US Central time, the one zone the site shows.
+
+    Times are stored in UTC, and voters read them in Central time, with the zone named so
+    that daylight time is not mistaken for standard time.
+
+    Args:
+        moment: A time with a UTC offset.
+
+    Returns:
+        Text such as "Monday, March 1, 2027 at 9:00 AM CST".
+    """
+    local = moment.astimezone(CENTRAL)
+    hour = local.hour % 12 or 12
+    return f"{local:%A, %B} {local.day}, {local.year} at {hour}:{local:%M %p %Z}"
 
 
 def open_link_safely(

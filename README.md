@@ -14,6 +14,17 @@ WeasyPrint renders the PDF report and needs these system packages:
 - libpangoft2-1.0-0
 - libharfbuzz-subset0
 
+## Running Locally
+
+Run `just dev` to start the app on `http://127.0.0.1:8000` with voting open.
+It runs on `talks.example.json` and a temporary copy of `config.example.toml` with `opens_at` in the past and `closes_at` blank.
+The database, the `IP_HASH_KEY`, and the `DASHBOARD_PASSWORD` are throwaway values, so it needs no setup and never touches `data/`.
+It removes the temporary files when you stop it.
+
+The voter pages are `/`, `/vote`, and `/review`, and the API is `GET /api/deck`, `PUT /api/votes/{card_id}`, and `POST /api/undo`.
+`GET /health` reports that the app is up, and it also deletes IP hashes once they are due.
+Every API route checks, in this order, that the request comes from this site, that voting is open, and that the cookie names a voter.
+
 ## Frontend Assets
 
 The app serves its own scripts, styles, and fonts, and no page calls another site.
