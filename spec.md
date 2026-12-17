@@ -37,6 +37,8 @@ Tools the `bpe:validator` agent should consult when reviewing diffs in `/bpe:goa
 - python:python
 - frontend-design:frontend-design
 
+**Verification command:** just check
+
 **Notes:** Focus on three things: anything that could expose speaker details or an IP address, vote and position changes that are not in one transaction, and swipe behavior that lacks a matching button.
 
 ## Roadmap / phase log
