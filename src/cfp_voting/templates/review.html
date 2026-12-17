@@ -1,8 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Your Votes - PyTexas 2027 Community Voting{% endblock %}
+{% block head %}
+  <script defer src="/static/votes.js"></script>
+  <script defer src="/static/review.js"></script>
+{% endblock %}
 {% block content %}
 <h1 class="mb-4 text-3xl font-bold">Your Votes</h1>
 <p class="mb-4"><a href="/vote" class="underline">Back to voting</a></p>
+<p id="picks-left" class="mb-4 font-bold">Can't miss it votes left: {{ super_votes_left }}</p>
+<p id="notice" role="alert" class="notice" hidden></p>
 <nav aria-label="Filter your votes" class="mb-6 flex flex-wrap gap-2">
   <a href="/review" class="min-h-11 rounded-lg border px-4 py-2"{% if selected is none %} aria-current="page"{% endif %}>All</a>
   {% for choice in choices["talk"] %}
@@ -27,4 +33,5 @@
 <p>You have no votes here yet.</p>
 <p class="mt-4"><a href="/vote" class="underline">Go back to voting</a></p>
 {% endif %}
+{% include "swap_dialog.html" %}
 {% endblock %}

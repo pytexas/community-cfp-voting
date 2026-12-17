@@ -1,7 +1,6 @@
 """Browser tests for what the deck shows when something goes wrong, and when JavaScript is off."""
 
 import json
-import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -65,51 +64,8 @@ class TestLoadingTheDeck:
         expect(page.get_by_role("alert")).to_have_count(0)
 
 
-class TestFailedVotes:
-    """A vote that cannot be saved never loses the card or leaves the page stuck."""
-
-    def test_a_network_failure_keeps_the_card_and_the_next_try_works(self, page: Page, app: LiveApp) -> None:
-        begin_voting(page, app)
-        title = current_title(page)
-        page.route("**/api/votes/*", lambda route: route.abort())
-
-        page.get_by_role("button", name="I'd go").click()
-
-        expect(page.get_by_role("alert")).to_contain_text("did not save")
-        assert current_title(page) == title
-        page.unroute("**/api/votes/*")
-        page.get_by_role("button", name="I'd go").click()
-        next_card_after(page, title)
-        assert app.recorded_votes() == {title: "yes"}
-        expect(page.get_by_role("alert")).to_have_count(0)
-
-    def test_a_server_error_keeps_the_card(self, page: Page, app: LiveApp) -> None:
-        begin_voting(page, app)
-        title = current_title(page)
-        page.route("**/api/votes/*", lambda route: route.fulfill(status=500, body="oops"))
-
-        page.keyboard.press("ArrowRight")
-
-        expect(page.get_by_role("alert")).to_contain_text("did not save")
-        assert current_title(page) == title
-
-    def test_a_vote_over_the_rate_limit_says_to_slow_down(self, page: Page, app: LiveApp) -> None:
-        begin_voting(page, app)
-        title = current_title(page)
-        page.route(
-            "**/api/votes/*",
-            lambda route: route.fulfill(
-                status=429,
-                headers={"Retry-After": "3"},
-                content_type="application/json",
-                body='{"error": "rate_limited"}',
-            ),
-        )
-
-        page.keyboard.press("ArrowRight")
-
-        expect(page.get_by_role("alert")).to_contain_text("Slow down a second")
-        assert current_title(page) == title
+class TestVotesFromAnotherTab:
+    """A second tab can move the voter on, and the first tab follows without an error."""
 
     def test_a_card_voted_in_another_tab_changes_that_vote_and_moves_on(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
@@ -150,39 +106,6 @@ class TestFailedVotes:
 
         assert next_card_after(page, title) == current
         expect(page.get_by_role("alert")).to_have_count(0)
-
-    def test_a_vote_after_voting_closed_says_so_and_keeps_the_card(self, page: Page, app: LiveApp) -> None:
-        begin_voting(page, app)
-        title = current_title(page)
-        page.route(
-            "**/api/votes/*",
-            lambda route: route.fulfill(status=403, content_type="application/json", body='{"error": "voting_closed"}'),
-        )
-
-        page.keyboard.press("ArrowRight")
-
-        expect(page.get_by_role("alert")).to_contain_text("Voting is closed")
-        assert current_title(page) == title
-
-
-class TestRunningOutOfCantMissIt:
-    """Until the swap dialog exists, the sixth pick says so and keeps the card."""
-
-    def test_a_sixth_pick_shows_a_message_and_keeps_the_card(
-        self, page: Page, live_app: Callable[..., LiveApp]
-    ) -> None:
-        app = live_app(talks=long_talks(), numbers={"super_votes": 1})
-        begin_voting(page, app)
-        title = current_title(page)
-        page.get_by_role("button", name=re.compile("Can't miss it")).click()
-        second = next_card_after(page, title)
-
-        page.get_by_role("button", name=re.compile("Can't miss it")).click()
-
-        expect(page.get_by_role("alert")).to_contain_text("Can't miss it")
-        assert current_title(page) == second
-        page.get_by_role("button", name="I'd go").click()
-        next_card_after(page, second)
 
 
 class TestStoppingPointsAndTheEnd:

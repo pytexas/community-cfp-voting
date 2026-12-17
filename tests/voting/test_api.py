@@ -218,8 +218,11 @@ class TestVoteRoute:
 
         response = client.put(f"/api/votes/{sixth}", json={"value": "super"}, headers=SAME_ORIGIN)
 
+        state = client.get("/api/deck", headers=SAME_ORIGIN).json()
         assert response.status_code == 409
-        assert response.json() == {"error": "super_votes_spent", "picks": picks}
+        assert response.json() == {"error": "super_votes_spent", "picks": picks, "state": state}
+        assert state["super_votes_left"] == 0
+        assert state["card"]["id"] == sixth
         assert not any(code in response.text for code in TALK_CODES)
 
     def test_a_skip_on_a_question_is_422(self, make_client: Callable[..., TestClient]) -> None:

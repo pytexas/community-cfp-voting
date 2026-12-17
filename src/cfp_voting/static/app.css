@@ -88,6 +88,11 @@ body {
     outline: 3px solid var(--focus);
     outline-offset: 2px;
   }
+
+  /* A heading that receives focus so a screen reader reads it is not a control, so it gets no ring. */
+  h2[tabindex="-1"]:focus {
+    outline: none;
+  }
 }
 
 /* The deck. A talk card is cream with dark green type and a question card is sage. */
@@ -148,7 +153,9 @@ body {
     font-weight: 400;
   }
 
+  /* A card dragged to the side must not make the page wider, or a phone zooms out to fit it. */
   .deck-shell {
+    overflow-x: clip;
     display: flex;
     min-height: 100dvh;
     flex-direction: column;
@@ -205,8 +212,62 @@ body {
     background-color: var(--color-cream);
     color: var(--color-ink);
     --card-title: var(--color-green-dark);
-    touch-action: manipulation;
+    position: relative;
+    touch-action: none;
+    user-select: none;
     -webkit-tap-highlight-color: transparent;
+    will-change: transform;
+  }
+
+  /* A card that is open, or too tall for the screen, must scroll up and down. Sideways swipes still reach the page. */
+  .deck-card[data-pan="y"] {
+    touch-action: pan-y;
+  }
+
+  .deck-card.is-leaving {
+    visibility: hidden;
+  }
+
+  .deck-ghost {
+    position: fixed;
+    z-index: 30;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  /* The label for what letting go will record. It is colored and it is words, so color is never the only cue. */
+  .deck-stamp {
+    position: fixed;
+    top: 24%;
+    left: 50%;
+    z-index: 20;
+    max-width: 90vw;
+    border: 3px solid currentcolor;
+    border-radius: 0.75rem;
+    padding: 0.5rem 1.25rem;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.15;
+    text-align: center;
+    transform: translateX(-50%) rotate(-5deg);
+    pointer-events: none;
+  }
+
+  .deck-stamp[data-value="yes"] {
+    background-color: var(--color-green-dark);
+    color: var(--color-cream);
+  }
+
+  .deck-stamp[data-value="no"] {
+    background-color: var(--grey-background);
+    color: var(--grey-text);
+  }
+
+  .deck-stamp[data-value="super"] {
+    background-color: var(--color-orange);
+    color: var(--color-ink);
   }
 
   .deck-card[data-kind="question"] {
@@ -317,6 +378,7 @@ body {
   }
 
   .description {
+    user-select: text;
     margin-top: 1rem;
     border-top: 1px solid rgb(43 37 32 / 0.25);
     padding-top: 1rem;
@@ -372,5 +434,66 @@ body {
   .description pre code {
     background: none;
     padding: 0;
+  }
+}
+
+/* The dialog for swapping a Can't miss it, shared by the deck and the review page. */
+@layer components {
+  .swap-dialog {
+    /* The edges are in pixels, so large text gets room for words and not for padding. */
+    width: min(32rem, calc(100% - 16px));
+    max-width: none;
+    max-height: calc(100dvh - 16px);
+    margin: auto;
+    overflow-y: auto;
+    border: 2px solid var(--line);
+    border-radius: 1rem;
+    padding: 12px;
+    background-color: var(--card-background);
+    color: var(--page-text);
+    line-height: 1.35;
+  }
+
+  .swap-dialog::backdrop {
+    background-color: rgb(20 16 14 / 0.65);
+  }
+
+  .swap-help {
+    margin-bottom: 0.5rem;
+    font-size: 0.875rem;
+  }
+
+  .swap-picks {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0 0 0.75rem;
+  }
+
+  .swap-pick {
+    width: 100%;
+    min-height: 2.75rem;
+    border: 2px solid var(--line);
+    border-radius: 0.75rem;
+    padding: 8px 12px;
+    font-size: 0.875rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+
+  .swap-pick[aria-disabled="true"],
+  .swap-dialog .btn[aria-disabled="true"] {
+    opacity: 0.6;
+  }
+
+  .swap-status {
+    min-height: 1.5rem;
+    margin-bottom: 0.75rem;
+    font-weight: 700;
+  }
+
+  .swap-actions {
+    display: grid;
+    gap: 0.5rem;
   }
 }

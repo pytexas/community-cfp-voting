@@ -32,8 +32,8 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 ## Section 5: Voter Interface
 
 - [x] Step 1: Build the card deck with buttons and keys
-- [ ] Step 2: Add swiping
-- [ ] Step 3: Handle running out, stopping points, and bad connections
+- [x] Step 2: Add swiping
+- [x] Step 3: Handle running out, stopping points, and bad connections
 
 ## Section 6: Results and Dashboard
 

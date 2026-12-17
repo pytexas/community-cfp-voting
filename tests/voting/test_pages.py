@@ -360,6 +360,16 @@ class TestReviewPage:
         assert change.status_code == 200
         assert pressed_values(client.get("/review").text) == {talk_id: "no"}
 
+    def test_the_page_says_how_many_cant_miss_it_votes_are_left(self, make_client: Callable[..., TestClient]) -> None:
+        client = make_client()
+        client.post("/start", headers=SAME_ORIGIN)
+        cast_current(client, "super")
+        cast_current(client, "yes")
+
+        page = parse_page(client.get("/review").text)
+
+        assert "Can't miss it votes left: 4" in page.text
+
     def test_a_filter_shows_only_votes_with_that_value(self, make_client: Callable[..., TestClient]) -> None:
         client = make_client()
         client.post("/start", headers=SAME_ORIGIN)

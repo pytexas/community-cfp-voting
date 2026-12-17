@@ -6,7 +6,16 @@ from typing import TYPE_CHECKING, Literal
 import pytest
 from pydantic import BaseModel, TypeAdapter
 
-from tests.browser.pages import QUESTION_WITH_DETAIL, begin_voting, long_talks
+from tests.browser.pages import (
+    QUESTION_AFTER_TWO,
+    QUESTION_WITH_DETAIL,
+    Hand,
+    begin_voting,
+    current_title,
+    long_talks,
+    many_talks,
+    next_card_after,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -183,3 +192,87 @@ class TestContrast:
 
         assert names == ["Undo"]
         assert "Undo" in measured
+
+
+def measured_texts(page: Page) -> set[str]:
+    """List the text the contrast script found on the page.
+
+    Args:
+        page: A browser page.
+
+    Returns:
+        The first 40 characters of every visible piece of text.
+    """
+    return {result.text for result in TypeAdapter(list[Measured]).validate_python(page.evaluate(MEASURE_TEXT))}
+
+
+class TestContrastWhileVoting:
+    """What appears during a drag, in a dialog, at a stopping point, and at the end is readable too."""
+
+    @pytest.mark.parametrize(
+        ("dx", "dy", "label"), [(150, 0, "I'd go"), (-150, 0, "Not for me"), (0, -150, "Can't miss it")]
+    )
+    def test_the_label_shown_while_dragging(
+        self, page: Page, live_app: Callable[..., LiveApp], scheme: str, dx: int, dy: int, label: str
+    ) -> None:
+        app = live_app(talks=long_talks())
+        begin_voting(page, app)
+
+        Hand(page, "touch").swipe(dx, dy, release=False)
+
+        page.locator("#drag-label").wait_for()
+        assert label in measured_texts(page)
+        assert assert_readable(page, f"drag to {label}, {scheme}") > 8
+
+    def test_the_swap_dialog(self, page: Page, live_app: Callable[..., LiveApp], scheme: str) -> None:
+        app = live_app(talks=many_talks(4), numbers={"super_votes": 1})
+        begin_voting(page, app)
+        title = current_title(page)
+        page.keyboard.press("ArrowUp")
+        next_card_after(page, title)
+        page.keyboard.press("ArrowUp")
+
+        page.get_by_role("dialog").wait_for()
+
+        assert "Vote I'd go instead" in measured_texts(page)
+        assert assert_readable(page, f"swap dialog, {scheme}") > 5
+
+    def test_the_stopping_point_the_goodbye_and_the_thank_you(
+        self, page: Page, live_app: Callable[..., LiveApp], scheme: str
+    ) -> None:
+        app = live_app(talks=many_talks(3), numbers={"stop_every": 2}, questions_toml=QUESTION_AFTER_TWO)
+        begin_voting(page, app)
+        title = current_title(page)
+        page.keyboard.press("ArrowRight")
+        next_card_after(page, title)
+        page.keyboard.press("ArrowRight")
+        page.locator("#stop").wait_for()
+        assert "Keep going" in measured_texts(page)
+        assert assert_readable(page, f"stopping point, {scheme}") > 5
+
+        page.get_by_role("button", name="I'm done").click()
+        page.locator("#goodbye").wait_for()
+        assert assert_readable(page, f"goodbye, {scheme}") > 5
+
+    def test_the_thank_you_after_the_last_card(self, page: Page, live_app: Callable[..., LiveApp], scheme: str) -> None:
+        app = live_app(talks=many_talks(1))
+        begin_voting(page, app)
+        page.keyboard.press("ArrowRight")
+        page.locator("#finished").wait_for()
+
+        assert assert_readable(page, f"thank you, {scheme}") > 5
+
+    def test_a_retry_message_and_the_review_page_with_its_count(
+        self, page: Page, live_app: Callable[..., LiveApp], scheme: str
+    ) -> None:
+        app = live_app(talks=many_talks(3))
+        begin_voting(page, app)
+        page.route("**/api/votes/*", lambda route: route.abort())
+        page.keyboard.press("ArrowRight")
+        page.get_by_role("alert").wait_for()
+        assert assert_readable(page, f"retrying, {scheme}") > 5
+
+        page.unroute("**/api/votes/*")
+        page.goto(f"{app.url}/review")
+        assert "Can't miss it votes left: 5" in measured_texts(page)
+        assert assert_readable(page, f"review, {scheme}") > 3

@@ -4,6 +4,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,26 @@ PHONE: ViewportSize = {"width": 390, "height": 844}
 SERVER_START_SECONDS = 10
 
 
+class ShiftedClock:
+    """The real clock plus an offset a test can grow, so a test can close voting without waiting.
+
+    Attributes:
+        shift: How far the app's time is ahead of the real time.
+    """
+
+    def __init__(self) -> None:
+        """Start with the app's time equal to the real time."""
+        self.shift = timedelta()
+
+    def now(self) -> datetime:
+        """Read the app's time.
+
+        Returns:
+            The real time in UTC, plus the shift.
+        """
+        return datetime.now(UTC) + self.shift
+
+
 @dataclass
 class LiveApp:
     """A running copy of the app that a browser can visit.
@@ -38,11 +59,13 @@ class LiveApp:
         url: The address to visit, on localhost so Chromium accepts the Secure cookie over plain HTTP.
         session_factory: Opens sessions on the app's database.
         titles: Every card's title by its talk code or question ID.
+        clock: The app's clock, which a test moves forward to pass a closing time.
     """
 
     url: str
     session_factory: sessionmaker[Session]
     titles: dict[str, str]
+    clock: ShiftedClock
 
     def recorded_votes(self) -> dict[str, str]:
         """Read what the database holds, so a test does not depend on the random card order.
@@ -53,6 +76,15 @@ class LiveApp:
         with self.session_factory() as session:
             votes = session.scalars(select(Vote)).all()
             return {self.titles[vote.card_id]: vote.value.value for vote in votes}
+
+    def vote_count(self) -> int:
+        """Count the saved votes, so a test can check that a retried vote was saved once.
+
+        Returns:
+            The number of rows in the votes table.
+        """
+        with self.session_factory() as session:
+            return len(session.scalars(select(Vote)).all())
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -136,7 +168,8 @@ def live_app(
             config_path=config_path,
             trusted_proxies=[],
         )
-        app = create_app(settings)
+        clock = ShiftedClock()
+        app = create_app(settings, clock.now)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", access_log=False))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
@@ -151,7 +184,7 @@ def live_app(
         context = app.state.context
         titles = {talk.code: talk.title for talk in context.content.talks}
         titles |= {question.id: question.text for question in context.content.config.questions}
-        return LiveApp(url=f"http://localhost:{port}", session_factory=session_factory, titles=titles)
+        return LiveApp(url=f"http://localhost:{port}", session_factory=session_factory, titles=titles, clock=clock)
 
     yield start
 

@@ -235,10 +235,12 @@ def review_page(
             voter: The voter the cookie names.
 
         Returns:
-            The votes to list, the choices for each kind of card, and the filter in use.
+            The votes to list, the choices for each kind of card, the filter in use, and how many
+            "Can't miss it" votes are left.
         """
         items = list_votes(session, context.content, context.lookup, voter, value)
-        return {"items": items, "choices": CHOICES, "selected": value}
+        picks_left = deck_state(session, context.content, context.lookup, voter).super_votes_left
+        return {"items": items, "choices": CHOICES, "selected": value, "super_votes_left": picks_left}
 
     return voter_page(request, context, session, now, "review.html", review_data)
 
@@ -294,7 +296,11 @@ def vote_error(error: VoteError, session: Session, context: AppContext, voter: V
             return ApiError(409, body)
         case SuperVotesSpentError():
             picks = [PickOut(id=card.public_id, title=card.title) for card in error.picks]
-            return ApiError(409, SuperVotesSpentOut(error="super_votes_spent", picks=picks))
+            state = deck_state(session, context.content, context.lookup, voter)
+            spent = SuperVotesSpentOut(
+                error="super_votes_spent", picks=picks, state=DeckOut.from_state(state, context.content)
+            )
+            return ApiError(409, spent)
 
 
 @router.get("/api/deck")
@@ -340,7 +346,7 @@ def put_vote(  # noqa: PLR0913
     Returns:
         The deck state after the vote.
         Status codes: 200, 401 (no valid cookie), 403 (another site, or outside the voting window),
-        404 (unknown card), 409 (card_not_current, or super_votes_spent with the picks),
+        404 (unknown card), 409 (card_not_current, or super_votes_spent with the picks and the current state),
         422 (an invalid value, or a skip on a question), 429 (over votes_per_minute, with Retry-After).
     """
     try:

@@ -131,6 +131,9 @@ class SuperVotesSpentOut(ErrorOut):
 
     Attributes:
         picks: The talks holding the voter's current "Can't miss it" votes.
+        state: Where the voter really is, read in the same transaction as the refusal, so the
+            interface shows the count the server holds and not the one it had before.
     """
 
     picks: list[PickOut]
+    state: DeckOut

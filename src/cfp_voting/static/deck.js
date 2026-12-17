@@ -15,11 +15,24 @@ const DOCK_ABOVE = 0.4;
 const UNDOCK_BELOW = 0.35;
 let settleTimer;
 
+// Swiping. A press that moves less than the slop is a tap. The threshold is a quarter of the card's width
+// but never more than MAX_THRESHOLD, so a narrow card still takes a short swipe.
+const SLOP = 10;
+const MAX_THRESHOLD = 100;
+const MAX_TILT_DEGREES = 15;
+const FLY_MS = 240;
+const SWIPE_VALUES = { right: 'yes', left: 'no', up: 'super' };
+
+// Where the current touch or mouse press is. It lives outside the component because nothing on screen reads it.
+const gesture = { pointers: new Set(), poisoned: false, start: null, suppressClick: false };
+
+function reducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 const LOAD_FAILED = 'The deck could not load. Check your connection and try again.';
-const SAVE_FAILED = 'Your vote did not save. Check your connection and vote again.';
-const SLOW_DOWN = 'Slow down a second, then vote again.';
-const CLOSED = 'Voting is closed. Thank you for helping.';
-const OUT_OF_PICKS = "You have used all of your Can't miss it votes. Pick I'd go instead.";
+const UNDO_FAILED = 'Your undo did not save. Check your connection and try again.';
+const SLOW_DOWN_AGAIN = 'Slow down a second, then try again.';
 
 document.addEventListener('alpine:init', () => {
   Alpine.data('deck', () => ({
@@ -28,12 +41,19 @@ document.addEventListener('alpine:init', () => {
     superVotesLeft: 0,
     canUndo: false,
     stopPending: false,
+    done: false,
     finished: false,
+    unsaved: false,
+    retryIn: null,
     loaded: false,
     busy: false,
     settled: false,
     expanded: false,
     inline: false,
+    cardFits: true,
+    leaving: false,
+    dragLabel: '',
+    dragValue: '',
     barHeight: 0,
     notice: '',
     announcement: '',
@@ -43,6 +63,22 @@ document.addEventListener('alpine:init', () => {
       window.addEventListener('keydown', (event) => this.onKey(event));
       window.addEventListener('resize', () => this.fit());
       new ResizeObserver(() => this.fit()).observe(document.getElementById('actions'));
+      new ResizeObserver(() => this.measureCard()).observe(document.getElementById('card'));
+
+      // Anything that is not a clean release puts the card back.
+      window.addEventListener('pointermove', (event) => this.pointerMove(event));
+      window.addEventListener('pointerup', (event) => this.pointerUp(event));
+      window.addEventListener('pointercancel', (event) => this.pointerCancel(event));
+      window.addEventListener('blur', () => this.cancelDrag());
+      window.addEventListener('contextmenu', () => this.cancelDrag());
+      document.documentElement.addEventListener('mouseleave', () => this.cancelDrag());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') this.cancelDrag();
+      });
+    },
+
+    get canSwipeUp() {
+      return !this.expanded && this.cardFits;
     },
 
     get seenLabel() {
@@ -67,19 +103,14 @@ document.addEventListener('alpine:init', () => {
     },
 
     vote(value) {
-      if (!this.accepting || !this.card || this.stopPending) return;
-      if (!this.card.choices.some((choice) => choice.value === value)) return;
-      const options = {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value }),
-      };
-      return this.send(`/api/votes/${encodeURIComponent(this.card.id)}`, options, SAVE_FAILED);
+      if (!this.accepting || !this.card || this.paused) return null;
+      if (!this.card.choices.some((choice) => choice.value === value)) return null;
+      return this.place(value);
     },
 
     undo() {
-      if (!this.accepting || !this.canUndo || this.stopPending) return;
-      return this.send('/api/undo', { method: 'POST' }, SAVE_FAILED);
+      if (!this.accepting || !this.canUndo || this.paused || this.unsaved) return;
+      return this.send('/api/undo', { method: 'POST' }, UNDO_FAILED);
     },
 
     keepGoing() {
@@ -88,16 +119,230 @@ document.addEventListener('alpine:init', () => {
       this.focusCard();
     },
 
+    // "I'm done" keeps everything saved. Coming back later resumes at the next card, not at the goodbye.
+    finishForNow() {
+      this.stopPending = false;
+      this.done = true;
+      this.focusPanel('goodbye-title');
+    },
+
+    // Sends a vote and shows the answer. A failed send is retried by Votes until the server answers for good.
+    async place(value) {
+      this.busy = true;
+      this.notice = '';
+      try {
+        const result = await Votes.place(this.card, value, {
+          notify: (text, wait) => {
+            this.notice = text;
+            this.retryIn = wait;
+            this.unsaved = true;
+          },
+          refocus: () => this.focusCard(),
+        });
+        this.notice = '';
+        this.retryIn = null;
+        this.unsaved = false;
+        this.finish(result);
+      } finally {
+        this.busy = false;
+        this.leaving = false;
+      }
+    },
+
+    finish(result) {
+      if (Votes.leaveIfNeeded(result)) return;
+      if (result.state) this.show(result.state);
+      this.notice = Votes.noticeFor(result);
+    },
+
     tapCard(event) {
+      // The click that ends a drag is not a tap. A click from the keyboard has no position and is always a tap.
+      if (gesture.suppressClick && event.detail !== 0) {
+        gesture.suppressClick = false;
+        return;
+      }
       if (!this.card.description_html || event.target.closest('a, #card-description')) return;
       this.expanded = !this.expanded;
+    },
+
+    // Starts tracking a press. Nothing moves until it travels past the slop, so a tap and a link still work.
+    pointerDown(event) {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      if (event.isPrimary) gesture.pointers.clear();
+      gesture.pointers.add(event.pointerId);
+      if (gesture.pointers.size > 1) {
+        this.cancelDrag();
+        gesture.poisoned = true;
+        return;
+      }
+      gesture.poisoned = false;
+      gesture.suppressClick = false;
+
+      // A mouse drag over the description selects text, so it does not swipe.
+      const selecting = event.pointerType === 'mouse' && event.target.closest('#card-description');
+      if (!event.isPrimary || !this.accepting || !this.card || this.paused || selecting) return;
+      if (document.querySelector(OPEN_DIALOG)) return;
+      const card = document.getElementById('card');
+      gesture.start = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        rect: card.getBoundingClientRect(),
+        threshold: Math.min(MAX_THRESHOLD, card.offsetWidth / 4),
+        dragging: false,
+      };
+    },
+
+    pointerMove(event) {
+      const start = gesture.start;
+      if (!start || event.pointerId !== start.id || gesture.poisoned) return;
+      const outside =
+        event.clientX < 0 || event.clientY < 0 || event.clientX > window.innerWidth || event.clientY > window.innerHeight;
+      if (outside || (event.pointerType === 'mouse' && event.buttons !== 1)) {
+        this.cancelDrag();
+        return;
+      }
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (!start.dragging) {
+        if (Math.hypot(dx, dy) < SLOP) return;
+        start.dragging = true;
+        document.getElementById('card').setPointerCapture(event.pointerId);
+        window.getSelection().removeAllRanges();
+      }
+      this.track(dx, dy);
+    },
+
+    pointerUp(event) {
+      gesture.pointers.delete(event.pointerId);
+      if (gesture.pointers.size === 0) gesture.poisoned = false;
+      const start = gesture.start;
+      if (!start || event.pointerId !== start.id) return;
+      gesture.start = null;
+      if (!start.dragging) return;
+
+      gesture.suppressClick = true;
+      setTimeout(() => {
+        gesture.suppressClick = false;
+      }, 0);
+      const value = this.dragValue;
+      this.dragLabel = '';
+      this.dragValue = '';
+      if (!value || (event.pointerType === 'mouse' && event.button !== 0)) {
+        this.putCardBack();
+        return;
+      }
+
+      // The vote goes out at once. The card that was dragged flies off as a copy, so the next card never waits for it.
+      const sent = this.vote(value);
+      if (!sent) {
+        this.putCardBack();
+        return;
+      }
+      this.leaving = true;
+      this.flyAway(value, start.rect);
+      this.resetCard(false);
+    },
+
+    pointerCancel(event) {
+      gesture.pointers.delete(event.pointerId);
+      if (gesture.pointers.size === 0) gesture.poisoned = false;
+      this.cancelDrag();
+    },
+
+    // Moves and tilts the card with the finger, and shows the label for what letting go would record.
+    track(dx, dy) {
+      const start = gesture.start;
+      const horizontal = Math.abs(dx) >= Math.abs(dy);
+      let value = '';
+      if (horizontal && Math.abs(dx) >= start.threshold) value = dx > 0 ? SWIPE_VALUES.right : SWIPE_VALUES.left;
+      if (!horizontal && dy < 0 && -dy >= start.threshold && this.canSwipeUp) value = SWIPE_VALUES.up;
+      const choice = this.card.choices.find((candidate) => candidate.value === value);
+      this.dragValue = choice ? value : '';
+      this.dragLabel = choice ? choice.label : '';
+
+      if (reducedMotion()) return;
+      const lift = this.canSwipeUp ? Math.min(dy, 0) : 0;
+      const tilt = Math.max(-MAX_TILT_DEGREES, Math.min(MAX_TILT_DEGREES, dx / 12));
+      const card = document.getElementById('card');
+      card.style.transition = 'none';
+      card.style.transform = `translate(${dx}px, ${lift}px) rotate(${tilt}deg)`;
+    },
+
+    cancelDrag() {
+      const start = gesture.start;
+      gesture.start = null;
+      if (!start || !start.dragging) return;
+      gesture.suppressClick = true;
+      setTimeout(() => {
+        gesture.suppressClick = false;
+      }, 0);
+      this.dragLabel = '';
+      this.dragValue = '';
+      this.putCardBack();
+    },
+
+    putCardBack() {
+      this.resetCard(true);
+    },
+
+    resetCard(animated) {
+      const card = document.getElementById('card');
+      card.style.transition = animated && !reducedMotion() ? 'transform 150ms ease-out' : 'none';
+      card.style.transform = '';
+    },
+
+    // Draws a copy of the card leaving in the direction of the vote. It is only for the eye.
+    flyAway(value, rect) {
+      if (reducedMotion()) {
+        this.leaving = false;
+        return;
+      }
+      const card = document.getElementById('card');
+      const ghost = document.createElement('div');
+      ghost.className = 'deck-card deck-ghost';
+      ghost.dataset.kind = this.card.kind;
+      ghost.setAttribute('aria-hidden', 'true');
+      Object.assign(ghost.style, {
+        left: `${rect.left}px`,
+        top: `${rect.top}px`,
+        width: `${rect.width}px`,
+        height: `${Math.min(rect.height, window.innerHeight)}px`,
+      });
+      const prompt = document.createElement('p');
+      prompt.className = 'deck-prompt';
+      prompt.textContent = document.querySelector('.deck-prompt').textContent;
+      const title = document.createElement('p');
+      title.className = 'deck-title';
+      title.textContent = this.card.title;
+      ghost.append(prompt, title);
+      document.body.append(ghost);
+
+      const distance = { yes: [window.innerWidth, 0, 25], no: [-window.innerWidth, 0, -25], super: [0, -window.innerHeight, 0] };
+      const [x, y, turn] = distance[value];
+      const from = card.style.transform || 'none';
+      const flight = ghost.animate(
+        [
+          { transform: from, opacity: 1 },
+          { transform: `translate(${x}px, ${y}px) rotate(${turn}deg)`, opacity: 0 },
+        ],
+        { duration: FLY_MS, easing: 'ease-in', fill: 'forwards' },
+      );
+      flight.onfinish = () => {
+        ghost.remove();
+        this.leaving = false;
+      };
+    },
+
+    get paused() {
+      return this.stopPending || this.done;
     },
 
     onKey(event) {
       if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
       const value = key === 'u' ? 'undo' : KEY_VALUES[key];
-      if (!value || !this.card || this.stopPending) return;
+      if (!value || !this.card || this.paused) return;
       if (document.activeElement && document.activeElement.closest(BLOCKING)) return;
       if (document.querySelector(OPEN_DIALOG)) return;
 
@@ -127,6 +372,7 @@ document.addEventListener('alpine:init', () => {
         this.notice = failure;
       } finally {
         this.busy = false;
+        this.leaving = false;
       }
     },
 
@@ -136,12 +382,10 @@ document.addEventListener('alpine:init', () => {
         window.location.assign('/');
       } else if (response.status === 409 && body.error === 'card_not_current') {
         this.show(body.state);
-      } else if (response.status === 409 && body.error === 'super_votes_spent') {
-        this.notice = OUT_OF_PICKS;
       } else if (response.status === 429) {
-        this.notice = SLOW_DOWN;
+        this.notice = SLOW_DOWN_AGAIN;
       } else if (response.status === 403 && body.error === 'voting_closed') {
-        this.notice = CLOSED;
+        window.location.reload();
       } else {
         this.notice = failure;
       }
@@ -159,14 +403,23 @@ document.addEventListener('alpine:init', () => {
       if (!arrived) return;
 
       this.expanded = false;
+      this.done = false;
       this.settle();
-      if (state.card) {
+      if (state.at_stop) {
+        this.announcement = '';
+        this.$nextTick(() => {
+          this.announcement = `Thank you. ${this.seenLabel}. Your votes are saved.`;
+        });
+        this.focusPanel('stop-title');
+      } else if (state.card) {
         const kind = state.card.kind === 'question' ? 'Question from the organizers: ' : '';
         this.announcement = '';
         this.$nextTick(() => {
           this.announcement = kind + state.card.title;
         });
         this.focusCard();
+      } else if (state.finished) {
+        this.focusPanel('finished-title');
       }
     },
 
@@ -177,6 +430,16 @@ document.addEventListener('alpine:init', () => {
       this.barHeight = bar.offsetHeight;
       const limit = this.inline ? UNDOCK_BELOW : DOCK_ABOVE;
       this.inline = this.barHeight > limit * window.innerHeight;
+      this.measureCard();
+    },
+
+    // A closed card that reaches below the visible area has to be scrolled, so it must not trap vertical touches.
+    measureCard() {
+      const card = document.getElementById('card');
+      const bar = document.getElementById('actions');
+      if (gesture.start || card.getClientRects().length === 0) return;
+      const floor = !this.inline && bar.getClientRects().length > 0 ? bar.getBoundingClientRect().top : window.innerHeight;
+      this.cardFits = card.getBoundingClientRect().bottom + window.scrollY <= floor + 1;
     },
 
     // Holds back votes for a moment after a card appears.
@@ -186,6 +449,16 @@ document.addEventListener('alpine:init', () => {
       settleTimer = setTimeout(() => {
         this.settled = true;
       }, SETTLE_MS);
+    },
+
+    // Moves focus to a panel's heading once the panel is on screen, so a screen reader starts reading there.
+    focusPanel(id) {
+      this.$nextTick(() => {
+        window.scrollTo(0, 0);
+        const heading = document.getElementById(id);
+        heading.focus({ preventScroll: true });
+        if (document.activeElement !== heading) requestAnimationFrame(() => heading.focus({ preventScroll: true }));
+      });
     },
 
     focusCard() {

@@ -7,11 +7,13 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.browser.pages import (
+    COUNT_REQUESTS,
     LONGEST_TITLE_LENGTH,
     QUESTION,
     QUESTION_WITH_DETAIL,
     TITLES,
     begin_voting,
+    begin_voting_on_clock,
     current_title,
     long_talks,
     next_card_after,
@@ -38,13 +40,6 @@ SETTLED_SCROLL = """
   };
   check();
 })
-"""
-COUNT_REQUESTS = """
-() => {
-  window.sent = 0;
-  const real = window.fetch;
-  window.fetch = (...request) => { window.sent += 1; return real(...request); };
-}
 """
 # Runs in the page. A button holds its text when nothing inside it spills past its own edges, and
 # every button sits inside the screen from side to side.
@@ -410,13 +405,7 @@ class TestSettling:
     def test_input_inside_the_settle_time_is_ignored_and_works_after_it(
         self, page: Page, app: LiveApp, second: str
     ) -> None:
-        page.clock.install()
-        page.goto(app.url)
-        page.get_by_role("button", name="Start").click()
-        page.locator("#card-title").wait_for()
-        page.clock.run_for(1000)
-        wait_until_ready(page)
-        page.evaluate(COUNT_REQUESTS)
+        begin_voting_on_clock(page, app)
         title = current_title(page)
 
         page.get_by_role("button", name="I'd go").click()

@@ -150,3 +150,21 @@ class TestApiResponses:
         for response in (vote, refusal, undo):
             for code in TALK_CODES:
                 assert code not in response.text
+
+    def test_the_refusal_of_a_sixth_cant_miss_it_holds_no_talk_code_or_result(
+        self, make_client: Callable[..., TestClient]
+    ) -> None:
+        client = make_client()
+        client.post("/start", headers=SAME_ORIGIN)
+        for _pick in range(5):
+            cast_current(client, "super")
+        sixth = client.get("/api/deck").json()["card"]["id"]
+
+        refusal = client.put(f"/api/votes/{sixth}", json={"value": "super"}, headers=SAME_ORIGIN)
+
+        assert refusal.status_code == 409
+        assert set(refusal.json()) == {"error", "picks", "state"}
+        assert set(refusal.json()["picks"][0]) == {"id", "title"}
+        for code in TALK_CODES:
+            assert code not in refusal.text
+        assert RESULT_NUMBER.search(refusal.text.lower()) is None

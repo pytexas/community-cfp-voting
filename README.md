@@ -40,6 +40,8 @@ They need `just setup` first, for the Playwright browser and the Tailwind binary
 Every run compiles `app.css` again before the first test, so the tests never see stale styles.
 Each test starts its own copy of the app on `localhost` with invented talks, and never touches `data/`.
 The contrast tests read the rendered text and background colors from the browser in light and dark mode.
+The swipe tests send real mouse events and real touch events (through the browser's debugging protocol), so the browser applies its own scrolling rules.
+The flow tests (swap dialog, stopping points, retries, and the review page) step the page's clock by hand, so no test waits a fixed time for a retry.
 
 ## Frontend Assets
 
