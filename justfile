@@ -19,6 +19,9 @@ check:
     uv run mypy .
     uv run pytest
 
+migrate:
+    uv run alembic upgrade head
+
 fmt:
     uv run ruff format .
     uv run ruff check --fix .

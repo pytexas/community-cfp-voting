@@ -27,3 +27,89 @@ To bump a pinned asset:
 3. Replace the `sha256` value, and for Tailwind do this for each platform entry.
 4. Run `just assets`.
    A file whose hash does not match is not written, and the script stops with an error.
+
+## Configuration
+
+The app reads two data files and a few environment variables.
+`config.example.toml` and `talks.example.json` hold invented values you can copy for local development.
+Real talks and secrets are never committed, because this repo is public.
+
+### Environment Variables
+
+Copy `.env.example` to `.env` for local development.
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `IP_HASH_KEY` | yes | none | HMAC key for IP hashes and public card IDs, at least 32 characters |
+| `DASHBOARD_PASSWORD` | yes | none | The one shared password for `/dashboard`, not empty |
+| `DATABASE_PATH` | no | `data/votes.sqlite3` | The SQLite file |
+| `TALKS_PATH` | no | `talks.json` | The talks file |
+| `CONFIG_PATH` | no | `config.toml` | The config file |
+| `TRUSTED_PROXIES` | no | none | Comma-separated addresses whose `X-Forwarded-For` header is believed |
+| `LOG_LEVEL` | no | `INFO` | A standard logging level name |
+
+The app refuses to start without `IP_HASH_KEY` and `DASHBOARD_PASSWORD`.
+
+### config.toml
+
+Every key is optional.
+An unknown key stops the app from starting, so a typo is never ignored.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `opens_at` | blank | When voting opens. Blank keeps voting closed |
+| `closes_at` | blank | When voting closes. Blank keeps voting open |
+| `super_votes` | 5 | "Can't miss it" votes per voter for talks |
+| `stop_every` | 20 | Talks between stopping points |
+| `voters_per_ip` | 10 | Voters per IP hash that count normally |
+| `delete_ip_hashes_after_days` | 7 | Days after `closes_at` before IP hashes are deleted |
+| `votes_per_minute` | 60 | Votes one voter may send each minute |
+| `requests_per_minute` | 600 | Requests one IP address may make each minute |
+| `starts_per_hour` | 60 | New voters one IP address may start each hour |
+| `dashboard_failures_per_minute` | 10 | Failed dashboard logins one IP address gets each minute |
+
+Write a time as a TOML date-time with a UTC offset, such as `2027-03-01T09:00:00-06:00`, or as a quoted string.
+A time without an offset stops the app from starting, and so does a number or digits-only text, which would otherwise read as a Unix timestamp.
+A `closes_at` that is not after `opens_at` stops it too.
+Write `""` to leave a time blank.
+
+Each `[[questions]]` table is a community question with these keys:
+
+| Key | Required | Meaning |
+|---|---|---|
+| `id` | yes | A unique identifier |
+| `text` | yes | The question |
+| `after` | yes | The number of talks a voter must pass before the question appears |
+| `detail` | no | Markdown shown when the card is expanded |
+
+### talks.json
+
+A JSON list of talk objects with these keys:
+
+| Key | Required | Meaning |
+|---|---|---|
+| `code` | yes | A unique identifier, shown only to organizers |
+| `title` | yes | The title on the card |
+| `description` | yes | Markdown shown when the card is expanded. Raw HTML is escaped and images are not shown |
+| `withdrawn` | no | `true` takes the talk out of the voting. Defaults to `false` |
+
+Any other key, a `speakers` field for example, stops the app from starting.
+The error names the key and the talk's position in the list, and never prints the value.
+
+## Database and Migrations
+
+The app stores voters and votes in one SQLite file, named by `DATABASE_PATH`.
+Every connection uses WAL mode, foreign keys, and a 5 second busy timeout, and every transaction starts with `BEGIN IMMEDIATE`, so two requests that read and then write never fail with "database is locked".
+Times are stored in UTC.
+`src/cfp_voting/database.py` is the one place that holds SQL text.
+
+Run `just migrate` to bring the database up to date.
+It reads `DATABASE_PATH` from the environment or `.env`, so `IP_HASH_KEY` and `DASHBOARD_PASSWORD` must be set too.
+
+To change the schema:
+
+1. Edit the models under `src/cfp_voting/`.
+2. Run `uv run alembic revision --autogenerate -m "Describe the change"`.
+3. Read the new file in `src/cfp_voting/migrations/versions/` and fix anything autogenerate got wrong.
+4. Run `just migrate` and `just check`.
+   A test fails when the migrations and the models disagree.
