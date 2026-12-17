@@ -18,9 +18,9 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 
 ## Section 3: Abuse Controls
 
-- [ ] Step 1: Hash addresses and flag voters
-- [ ] Step 2: Limit request rates
-- [ ] Step 3: Delete address hashes after voting
+- [x] Step 1: Hash addresses and flag voters
+- [x] Step 2: Limit request rates
+- [x] Step 3: Delete address hashes after voting
 
 ## Section 4: Voter Web App
 

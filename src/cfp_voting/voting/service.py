@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 from sqlalchemy import ColumnElement, and_, func, or_, select
 
+from cfp_voting.abuse.service import shared_ip_flag, speed_flag
 from cfp_voting.voting.cards import Card  # noqa: TC001  (pydantic reads DeckState's annotations at runtime)
 from cfp_voting.voting.exceptions import (
     CardNotCurrentError,
@@ -40,19 +41,21 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def start_voter(session: Session, content: Content, now: datetime, rng: Random) -> tuple[Voter, str]:
+def start_voter(session: Session, content: Content, now: datetime, rng: Random, ip_hash: str) -> tuple[Voter, str]:
     """Create a voter with their one list of talks.
 
     The order is made once, here, and saved with the voter. The position is an index into it,
     so nothing may reorder it afterward or every saved position would point at a different talk.
     Talks with the fewest votes come first, and talks with equal votes are shuffled, so the
-    votes spread evenly across talks. Skips are not votes. The caller commits.
+    votes spread evenly across talks. Skips are not votes. A voter who is over the shared-address
+    limit is flagged and can still vote. The caller commits.
 
     Args:
         session: The database session.
         content: The loaded talks and config.
         now: The current time, with a UTC offset.
         rng: The random source for shuffling ties. Tests pass a seeded one.
+        ip_hash: The hash of the client address, or an empty string when there is none.
 
     Returns:
         The saved voter, and the raw token for their cookie. The token is not stored.
@@ -71,7 +74,15 @@ def start_voter(session: Session, content: Content, now: datetime, rng: Random) 
     card_order.sort(key=lambda code: votes_per_talk.get(code, 0))
 
     token = secrets.token_urlsafe(TOKEN_BYTES)
-    voter = Voter(token_hash=hash_token(token), card_order=card_order, position=0, created_at=now, last_seen_at=now)
+    voter = Voter(
+        token_hash=hash_token(token),
+        ip_hash=ip_hash or None,
+        flag_reason=shared_ip_flag(session, ip_hash, content.config.voters_per_ip),
+        card_order=card_order,
+        position=0,
+        created_at=now,
+        last_seen_at=now,
+    )
     session.add(voter)
     session.flush()
     return voter, token
@@ -217,7 +228,8 @@ def record_vote(
     past that talk, and a question vote leaves it alone. A vote on a card the voter already
     answered changes the answer in place: the position and the created time stay, and the updated
     time moves. Sending a vote that is already saved changes nothing, so a retry gets the same state.
-    The vote and the position are saved together or not at all. The caller commits.
+    The vote and the position are saved together or not at all. A new vote can also flag the voter
+    for speed, unless they already have a flag, which is never replaced. The caller commits.
 
     The "Can't miss it" limit counts the voter's super votes on active talks, leaving out the card
     being voted on. A voter can hold more than the limit after a withdrawn talk comes back. They
@@ -294,6 +306,11 @@ def record_vote(
             else:
                 vote.value = value
                 vote.updated_at = now
+
+    # Only a new vote adds a gap; changing an old one leaves the first-cast times alone.
+    if first_cast and voter.flag_reason is None:
+        cast_times = session.scalars(select(Vote.created_at).where(Vote.voter_id == voter.id).order_by(Vote.id)).all()
+        voter.flag_reason = speed_flag(cast_times)
 
     # Only the voter's newest vote can be a stopping point, and only when it was just cast or is a retry of that cast.
     newest_id = session.scalar(select(func.max(Vote.id)).where(Vote.voter_id == voter.id))

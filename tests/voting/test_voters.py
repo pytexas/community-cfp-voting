@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 
-from cfp_voting.voting.models import CardKind, Vote, Voter, VoteValue
+from cfp_voting.voting.models import CardKind, FlagReason, Vote, Voter, VoteValue
 from cfp_voting.voting.service import find_voter, start_voter
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ class TestStartVoter:
         """A new voter's order is a permutation of the active talk codes."""
         content = make_content(talk_count=8, withdrawn_positions=(2, 5))
 
-        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED))
+        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
 
         active_codes = [talk.code for talk in content.talks if not talk.withdrawn]
         assert sorted(voter.card_order) == active_codes
@@ -41,7 +41,7 @@ class TestStartVoter:
         self, session: Session, make_content: Callable[..., Content], clock: Clock
     ) -> None:
         """Position is zero, and both times are the time Start happened."""
-        voter, _token = start_voter(session, make_content(), clock.now(), random.Random(SEED))
+        voter, _token = start_voter(session, make_content(), clock.now(), random.Random(SEED), ip_hash="")
 
         assert voter.position == 0
         assert voter.created_at == clock.now()
@@ -51,7 +51,7 @@ class TestStartVoter:
         self, session: Session, make_content: Callable[..., Content], clock: Clock
     ) -> None:
         """Only the SHA-256 of the token is stored, in the one column meant for it."""
-        voter, token = start_voter(session, make_content(), clock.now(), random.Random(SEED))
+        voter, token = start_voter(session, make_content(), clock.now(), random.Random(SEED), ip_hash="")
         session.commit()
 
         assert voter.token_hash == hashlib.sha256(token.encode()).hexdigest()
@@ -65,8 +65,8 @@ class TestStartVoter:
         content = make_content()
         rng = random.Random(SEED)
 
-        _first_voter, first_token = start_voter(session, content, clock.now(), rng)
-        _second_voter, second_token = start_voter(session, content, clock.now(), rng)
+        _first_voter, first_token = start_voter(session, content, clock.now(), rng, ip_hash="")
+        _second_voter, second_token = start_voter(session, content, clock.now(), rng, ip_hash="")
 
         assert first_token != second_token
         assert len(first_token) >= 43
@@ -91,7 +91,7 @@ class TestCardOrder:
         cast_vote(session, second_other, CardKind.TALK, "T-001", VoteValue.NO)
         cast_vote(session, first_other, CardKind.TALK, "T-002", VoteValue.SUPER)
 
-        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED))
+        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
 
         assert set(voter.card_order[:3]) == {"T-003", "T-004", "T-005"}
         assert voter.card_order[3:] == ["T-002", "T-001"]
@@ -102,8 +102,8 @@ class TestCardOrder:
         """With no votes at all, the seed alone decides the order."""
         content = make_content(talk_count=20)
 
-        first_voter, _first_token = start_voter(session, content, clock.now(), random.Random(1))
-        second_voter, _second_token = start_voter(session, content, clock.now(), random.Random(2))
+        first_voter, _first_token = start_voter(session, content, clock.now(), random.Random(1), ip_hash="")
+        second_voter, _second_token = start_voter(session, content, clock.now(), random.Random(2), ip_hash="")
 
         assert first_voter.card_order != second_voter.card_order
         assert sorted(first_voter.card_order) == sorted(second_voter.card_order)
@@ -114,8 +114,8 @@ class TestCardOrder:
         """A fixed seed makes the order repeatable, which the balance test depends on."""
         content = make_content(talk_count=20)
 
-        first_voter, _first_token = start_voter(session, content, clock.now(), random.Random(SEED))
-        second_voter, _second_token = start_voter(session, content, clock.now(), random.Random(SEED))
+        first_voter, _first_token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
+        second_voter, _second_token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
 
         assert first_voter.card_order == second_voter.card_order
 
@@ -135,7 +135,7 @@ class TestCardOrder:
             cast_vote(session, skipper, CardKind.TALK, "T-001", VoteValue.SKIP)
         cast_vote(session, other, CardKind.TALK, "T-002", VoteValue.YES)
 
-        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED))
+        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
 
         assert voter.card_order[-1] == "T-002"
 
@@ -155,7 +155,7 @@ class TestCardOrder:
         cast_vote(session, second_other, CardKind.QUESTION, "T-001", VoteValue.YES)
         cast_vote(session, first_other, CardKind.TALK, "T-002", VoteValue.YES)
 
-        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED))
+        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
 
         assert voter.card_order[-1] == "T-002"
 
@@ -168,7 +168,7 @@ class TestFindVoter:
     ) -> None:
         """The raw token finds the voter it was issued to."""
         content = make_content()
-        voter, token = start_voter(session, content, clock.now(), random.Random(SEED))
+        voter, token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
 
         found = find_voter(session, content, token, clock.now())
 
@@ -179,7 +179,7 @@ class TestFindVoter:
     ) -> None:
         """A token nobody was issued finds no one."""
         content = make_content()
-        start_voter(session, content, clock.now(), random.Random(SEED))
+        start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
 
         assert find_voter(session, content, "not-a-real-token", clock.now()) is None
 
@@ -188,7 +188,7 @@ class TestFindVoter:
     ) -> None:
         """Each lookup stamps the voter with the time it happened."""
         content = make_content()
-        voter, token = start_voter(session, content, clock.now(), random.Random(SEED))
+        voter, token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")
         clock.advance(timedelta(hours=2))
 
         find_voter(session, content, token, clock.now())
@@ -204,7 +204,7 @@ class TestFindVoter:
         clock: Clock,
     ) -> None:
         """A new talk is appended to the order, the position stays, and a fresh session sees both."""
-        voter, token = start_voter(session, make_content(talk_count=5), clock.now(), random.Random(SEED))
+        voter, token = start_voter(session, make_content(talk_count=5), clock.now(), random.Random(SEED), ip_hash="")
         voter.position = 2
         original_order = list(voter.card_order)
         session.commit()
@@ -223,7 +223,7 @@ class TestFindVoter:
         self, session: Session, make_content: Callable[..., Content], clock: Clock
     ) -> None:
         """A talk already in the order is never moved, withdrawn or not."""
-        voter, token = start_voter(session, make_content(talk_count=5), clock.now(), random.Random(SEED))
+        voter, token = start_voter(session, make_content(talk_count=5), clock.now(), random.Random(SEED), ip_hash="")
         original_order = list(voter.card_order)
 
         find_voter(session, make_content(talk_count=5, withdrawn_positions=(1,)), token, clock.now())
@@ -237,7 +237,7 @@ class TestFindVoter:
     ) -> None:
         """A talk that was never in the order has no original place, so it goes last."""
         voter, token = start_voter(
-            session, make_content(talk_count=5, withdrawn_positions=(1,)), clock.now(), random.Random(SEED)
+            session, make_content(talk_count=5, withdrawn_positions=(1,)), clock.now(), random.Random(SEED), ip_hash=""
         )
         original_order = list(voter.card_order)
         assert "T-002" not in original_order
@@ -258,9 +258,70 @@ class TestBalance:
         rng = random.Random(SEED)
 
         for _wave in range(10):
-            wave = [start_voter(session, content, clock.now(), rng)[0] for _voter in range(10)]
+            wave = [start_voter(session, content, clock.now(), rng, ip_hash="")[0] for _voter in range(10)]
             for voter in wave:
                 pass_talks(session, voter, 25)
 
         votes_per_talk = dict(session.execute(select(Vote.card_id, func.count()).group_by(Vote.card_id)).all())
         assert min(votes_per_talk.get(talk.code, 0) for talk in content.talks) >= 8
+
+
+class TestStartVoterAddress:
+    """Start stores the address hash and the shared-address flag."""
+
+    def test_the_address_hash_is_stored_and_the_voter_is_not_flagged(
+        self, session: Session, make_content: Callable[..., Content], clock: Clock
+    ) -> None:
+        """A first voter on an address is normal."""
+        voter, _token = start_voter(session, make_content(), clock.now(), random.Random(SEED), ip_hash="a" * 64)
+
+        assert voter.ip_hash == "a" * 64
+        assert voter.flag_reason is None
+
+    def test_the_eleventh_voter_on_one_address_is_flagged_shared_ip(
+        self, session: Session, make_content: Callable[..., Content], clock: Clock
+    ) -> None:
+        """The first ten count normally, set by voters_per_ip in the config."""
+        content = make_content()
+        voters = [
+            start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="a" * 64)[0] for _voter in range(11)
+        ]
+
+        assert [voter.flag_reason for voter in voters[:10]] == [None] * 10
+        assert voters[10].flag_reason is FlagReason.SHARED_IP
+
+    def test_the_limit_comes_from_the_config(
+        self, session: Session, make_content: Callable[..., Content], clock: Clock
+    ) -> None:
+        """A voters_per_ip of 2 flags the third voter."""
+        content = make_content()
+        content.config.voters_per_ip = 2
+        voters = [
+            start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="a" * 64)[0] for _voter in range(3)
+        ]
+
+        assert [voter.flag_reason for voter in voters] == [None, None, FlagReason.SHARED_IP]
+
+    def test_voters_on_another_address_are_not_flagged(
+        self, session: Session, make_content: Callable[..., Content], clock: Clock
+    ) -> None:
+        """Only the same hash counts."""
+        content = make_content()
+        for _voter in range(11):
+            start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="a" * 64)
+
+        voter, _token = start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="b" * 64)
+
+        assert voter.flag_reason is None
+
+    def test_voters_without_an_address_are_never_flagged_as_sharing_one(
+        self, session: Session, make_content: Callable[..., Content], clock: Clock
+    ) -> None:
+        """An empty hash is stored as no hash, and no hash is not an address."""
+        content = make_content()
+        voters = [
+            start_voter(session, content, clock.now(), random.Random(SEED), ip_hash="")[0] for _voter in range(12)
+        ]
+
+        assert all(voter.flag_reason is None for voter in voters)
+        assert all(voter.ip_hash is None for voter in voters)

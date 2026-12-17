@@ -13,7 +13,7 @@ from cfp_voting.voting.exceptions import (
     UnknownCardError,
     ValueNotAllowedError,
 )
-from cfp_voting.voting.models import CardKind, Vote, Voter, VoteValue
+from cfp_voting.voting.models import CardKind, FlagReason, Vote, Voter, VoteValue
 from cfp_voting.voting.service import deck_state, record_vote
 from tests.conftest import START_TIME
 
@@ -562,3 +562,178 @@ class TestSaveFailure:
 
         assert count_votes(session, voter) == 0
         assert voter.position == 0
+
+
+def cast_current_cards(
+    session: Session,
+    clock: Clock,
+    content: Content,
+    lookup: CardLookup,
+    voter: Voter,
+    count: int,
+    gap: timedelta,
+    value: VoteValue = VoteValue.YES,
+) -> None:
+    """Vote on the voter's current card again and again, moving the clock between votes.
+
+    Args:
+        session: The database session.
+        clock: The test clock, advanced by the gap after each vote.
+        content: The loaded talks and config.
+        lookup: The cards, built once from the content.
+        voter: The voter.
+        count: How many cards to answer.
+        gap: How far to move the clock after each vote.
+        value: The vote to cast on each card.
+    """
+    for _card in range(count):
+        card = deck_state(session, content, lookup, voter).card
+        assert card is not None
+        record_vote(session, content, lookup, voter, card.public_id, value, clock.now())
+        clock.advance(gap)
+
+
+class TestSpeedFlag:
+    """A voter who answers too fast is flagged, and the flag never changes once set."""
+
+    def test_twenty_fast_votes_flag_the_voter_for_speed(
+        self,
+        session: Session,
+        clock: Clock,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[[Content], CardLookup],
+        ordered_voter: Callable[..., Voter],
+    ) -> None:
+        """Twenty votes half a second apart are too fast to have been read."""
+        content = make_content(talk_count=25)
+        voter = ordered_voter(session, content)
+
+        cast_current_cards(session, clock, content, make_lookup(content), voter, 20, timedelta(seconds=0.5))
+
+        assert voter.flag_reason is FlagReason.SPEED
+
+    def test_nineteen_fast_votes_do_not_flag_the_voter(
+        self,
+        session: Session,
+        clock: Clock,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[[Content], CardLookup],
+        ordered_voter: Callable[..., Voter],
+    ) -> None:
+        """One card short of the rule."""
+        content = make_content(talk_count=25)
+        voter = ordered_voter(session, content)
+
+        cast_current_cards(session, clock, content, make_lookup(content), voter, 19, timedelta(seconds=0.5))
+
+        assert voter.flag_reason is None
+
+    def test_exactly_one_second_apart_is_not_flagged(
+        self,
+        session: Session,
+        clock: Clock,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[[Content], CardLookup],
+        ordered_voter: Callable[..., Voter],
+    ) -> None:
+        """The rule is a median under one second."""
+        content = make_content(talk_count=25)
+        voter = ordered_voter(session, content)
+
+        cast_current_cards(session, clock, content, make_lookup(content), voter, 25, timedelta(seconds=1))
+
+        assert voter.flag_reason is None
+
+    def test_skips_count_as_cards(
+        self,
+        session: Session,
+        clock: Clock,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[[Content], CardLookup],
+        ordered_voter: Callable[..., Voter],
+    ) -> None:
+        """Skipping through the deck is as fast as voting through it."""
+        content = make_content(talk_count=25)
+        voter = ordered_voter(session, content)
+
+        cast_current_cards(
+            session, clock, content, make_lookup(content), voter, 20, timedelta(seconds=0.5), VoteValue.SKIP
+        )
+
+        assert voter.flag_reason is FlagReason.SPEED
+
+    def test_questions_count_as_cards(
+        self,
+        session: Session,
+        clock: Clock,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[[Content], CardLookup],
+        ordered_voter: Callable[..., Voter],
+    ) -> None:
+        """Ten talks and ten questions are 20 cards."""
+        questions = [Question(id=f"q{number}", text=f"Question {number}?", after=number) for number in range(10)]
+        content = make_content(talk_count=10, questions=questions)
+        voter = ordered_voter(session, content)
+
+        cast_current_cards(session, clock, content, make_lookup(content), voter, 20, timedelta(seconds=0.5))
+
+        assert voter.flag_reason is FlagReason.SPEED
+
+    def test_changing_old_votes_quickly_does_not_flag_the_voter(
+        self,
+        session: Session,
+        clock: Clock,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[[Content], CardLookup],
+        ordered_voter: Callable[..., Voter],
+        send_vote: Callable[..., DeckState],
+    ) -> None:
+        """The gaps are between first votes, so a burst of changes adds none."""
+        content = make_content(talk_count=25)
+        lookup = make_lookup(content)
+        voter = ordered_voter(session, content)
+        cast_current_cards(session, clock, content, lookup, voter, 19, timedelta(seconds=2))
+
+        for number in range(1, 20):
+            clock.advance(timedelta(seconds=0.1))
+            send_vote(session, content, voter, f"T-{number:03d}", VoteValue.NO)
+        clock.advance(timedelta(seconds=2))
+        cast_current_cards(session, clock, content, lookup, voter, 1, timedelta(seconds=2))
+
+        assert voter.flag_reason is None
+
+    def test_an_existing_flag_is_never_replaced(
+        self,
+        session: Session,
+        clock: Clock,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[[Content], CardLookup],
+        ordered_voter: Callable[..., Voter],
+    ) -> None:
+        """A voter flagged shared_ip who later votes too fast keeps shared_ip."""
+        content = make_content(talk_count=25)
+        voter = ordered_voter(session, content)
+        voter.flag_reason = FlagReason.SHARED_IP
+
+        cast_current_cards(session, clock, content, make_lookup(content), voter, 20, timedelta(seconds=0.5))
+
+        assert voter.flag_reason is FlagReason.SHARED_IP
+
+    def test_a_flagged_voter_can_keep_voting(
+        self,
+        session: Session,
+        clock: Clock,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[[Content], CardLookup],
+        ordered_voter: Callable[..., Voter],
+    ) -> None:
+        """Flags change nothing the voter sees."""
+        content = make_content(talk_count=25)
+        voter = ordered_voter(session, content)
+        lookup = make_lookup(content)
+        cast_current_cards(session, clock, content, lookup, voter, 20, timedelta(seconds=0.5))
+
+        cast_current_cards(session, clock, content, lookup, voter, 3, timedelta(seconds=0.5))
+
+        assert voter.flag_reason is FlagReason.SPEED
+        assert count_votes(session, voter) == 23

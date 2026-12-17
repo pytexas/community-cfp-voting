@@ -118,7 +118,7 @@ class TestNextTalk:
         clock: Clock,
     ) -> None:
         """A talk added after the voter finished is their next card on their next visit."""
-        voter, token = start_voter(session, make_content(talk_count=3), clock.now(), random.Random(1))
+        voter, token = start_voter(session, make_content(talk_count=3), clock.now(), random.Random(1), ip_hash="")
         pass_talks(session, voter, 3)
         later_content = make_content(talk_count=4)
 

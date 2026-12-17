@@ -166,17 +166,18 @@ def make_voter(clock: Clock) -> Callable[..., Voter]:
         clock: The test clock, used for the voter's times.
 
     Returns:
-        A function taking a session, card_order, and position, and returning the saved voter.
+        A function taking a session, card_order, position, and ip_hash, and returning the saved voter.
     """
     token_numbers = count(1)
 
-    def build(session: Session, card_order: Sequence[str] = (), position: int = 0) -> Voter:
+    def build(session: Session, card_order: Sequence[str] = (), position: int = 0, ip_hash: str | None = None) -> Voter:
         """Add a voter with a unique token hash and flush it.
 
         Args:
             session: The session to add the voter to.
             card_order: The talk codes in the voter's order.
             position: The voter's saved position.
+            ip_hash: The voter's address hash, or None for a voter whose hash is gone.
 
         Returns:
             The voter, with its ID filled in.
@@ -185,6 +186,7 @@ def make_voter(clock: Clock) -> Callable[..., Voter]:
             token_hash=hashlib.sha256(f"token-{next(token_numbers)}".encode()).hexdigest(),
             card_order=list(card_order),
             position=position,
+            ip_hash=ip_hash,
             created_at=clock.now(),
             last_seen_at=clock.now(),
         )
