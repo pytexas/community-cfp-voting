@@ -1,13 +1,19 @@
-"""Voters: creating them, finding them again, and working out which card they see next."""
+"""Voters and their deck: creating voters, choosing cards, and recording, undoing, and listing votes."""
 
 import hashlib
 import secrets
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 
 from cfp_voting.voting.cards import Card  # noqa: TC001  (pydantic reads DeckState's annotations at runtime)
+from cfp_voting.voting.exceptions import (
+    CardNotCurrentError,
+    SuperVotesSpentError,
+    UnknownCardError,
+    ValueNotAllowedError,
+)
 from cfp_voting.voting.models import CardKind, Vote, Voter, VoteValue
 
 if TYPE_CHECKING:
@@ -132,9 +138,10 @@ def deck_state(
 
     1. A due question: the first unanswered question, in file order, whose `after` is at most
        the number passed.
-    2. The next talk: the first active talk in the voter's order at or after their position.
-       Withdrawn talks and codes missing from talks.json are stepped over, and the saved
-       position never changes.
+    2. The next talk: the first active talk in the voter's order at or after their position
+       that they have not voted on. Withdrawn talks, codes missing from talks.json, and talks
+       already voted on are stepped over, and the saved position never changes. A voted talk
+       is ahead of the position when it was withdrawn, undone past, and then returned.
     3. A leftover question: the first unanswered question, which is one whose `after` is
        larger than the number of talks.
 
@@ -166,7 +173,10 @@ def deck_state(
     # Check in order: a due question, then the next talk, then a leftover question.
     unanswered = [question for question in content.config.questions if question.id not in answered_ids]
     due_question = next((question for question in unanswered if question.after <= passed), None)
-    next_code = next((code for code in voter.card_order[voter.position :] if code in active_codes), None)
+    voted_codes = {vote.card_id for vote in talk_votes}
+    next_code = next(
+        (code for code in voter.card_order[voter.position :] if code in active_codes and code not in voted_codes), None
+    )
     card: Card | None
     if due_question is not None:
         card = lookup.questions[due_question.id]
@@ -190,3 +200,186 @@ def deck_state(
         at_stop=at_stop,
         finished=card is None,
     )
+
+
+def record_vote(
+    session: Session,
+    content: Content,
+    lookup: CardLookup,
+    voter: Voter,
+    card_id: str,
+    value: VoteValue,
+    now: datetime,
+) -> DeckState:
+    """Save a vote, or change an earlier one, and return what the voter sees next.
+
+    A first vote must be on the voter's current card. A talk vote moves the position to just
+    past that talk, and a question vote leaves it alone. A vote on a card the voter already
+    answered changes the answer in place: the position and the created time stay, and the updated
+    time moves. Sending a vote that is already saved changes nothing, so a retry gets the same state.
+    The vote and the position are saved together or not at all. The caller commits.
+
+    The "Can't miss it" limit counts the voter's super votes on active talks, leaving out the card
+    being voted on. A voter can hold more than the limit after a withdrawn talk comes back. They
+    get no new super vote until they are under it, but an existing one can be sent again.
+
+    Args:
+        session: The database session.
+        content: The loaded talks and config.
+        lookup: The cards, built once from the content.
+        voter: The voter.
+        card_id: The public ID of the card, as the browser sent it. Never a talk code.
+        value: The vote.
+        now: The current time, with a UTC offset.
+
+    Returns:
+        The deck state after the vote. at_stop holds only when this vote is the voter's newest and
+        is a talk, whether it was just cast or is a repeat of the one just cast.
+
+    Raises:
+        UnknownCardError: When the ID matches no active card.
+        ValueNotAllowedError: When the vote is a skip on a question.
+        CardNotCurrentError: When the card is not current and has no earlier vote.
+        SuperVotesSpentError: When a new super vote on a talk would go over the limit.
+    """
+    card = lookup.by_public_id.get(card_id)
+    active_codes = {talk.code for talk in content.talks if not talk.withdrawn}
+    if card is None or (card.kind is CardKind.TALK and card.card_id not in active_codes):
+        raise UnknownCardError(card_id)
+    if card.kind is CardKind.QUESTION and value is VoteValue.SKIP:
+        raise ValueNotAllowedError("a question cannot be skipped")
+
+    # A first vote must be on the current card. A card with a vote can be changed from anywhere.
+    vote = session.scalar(
+        select(Vote).where(Vote.voter_id == voter.id, Vote.card_kind == card.kind, Vote.card_id == card.card_id)
+    )
+    if vote is None:
+        current = deck_state(session, content, lookup, voter).card
+        if current is None or current.public_id != card.public_id:
+            raise CardNotCurrentError(card_id)
+
+    # An unchanged vote is a retry, so it never trips the limit.
+    unchanged = vote is not None and vote.value is value
+    if value is VoteValue.SUPER and card.kind is CardKind.TALK and not unchanged:
+        picks = session.scalars(
+            select(Vote)
+            .where(
+                Vote.voter_id == voter.id,
+                Vote.card_kind == CardKind.TALK,
+                Vote.value == VoteValue.SUPER,
+                Vote.card_id.in_(active_codes),
+                Vote.card_id != card.card_id,
+            )
+            .order_by(Vote.id)
+        ).all()
+        if len(picks) >= content.config.super_votes:
+            raise SuperVotesSpentError([lookup.talks[pick.card_id] for pick in picks])
+
+    # The savepoint puts the vote and the position in one unit, so a failed save leaves both as they were.
+    first_cast = vote is None
+    if not unchanged:
+        with session.begin_nested():
+            if vote is None:
+                vote = Vote(
+                    voter_id=voter.id,
+                    card_kind=card.kind,
+                    card_id=card.card_id,
+                    value=value,
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(vote)
+                if card.kind is CardKind.TALK:
+                    voter.position = voter.card_order.index(card.card_id, voter.position) + 1
+            else:
+                vote.value = value
+                vote.updated_at = now
+
+    # Only the voter's newest vote can be a stopping point, and only when it was just cast or is a retry of that cast.
+    newest_id = session.scalar(select(func.max(Vote.id)).where(Vote.voter_id == voter.id))
+    just_cast = vote is not None and vote.id == newest_id and (first_cast or unchanged)
+    return deck_state(session, content, lookup, voter, card.kind if just_cast else None)
+
+
+def in_deck(content: Content) -> ColumnElement[bool]:
+    """Build the condition for votes that still count: active talks and configured questions.
+
+    Args:
+        content: The loaded talks and config.
+
+    Returns:
+        A condition for a select on Vote.
+    """
+    active_codes = [talk.code for talk in content.talks if not talk.withdrawn]
+    question_ids = [question.id for question in content.config.questions]
+    return or_(
+        and_(Vote.card_kind == CardKind.TALK, Vote.card_id.in_(active_codes)),
+        and_(Vote.card_kind == CardKind.QUESTION, Vote.card_id.in_(question_ids)),
+    )
+
+
+def undo_last_vote(session: Session, content: Content, lookup: CardLookup, voter: Voter) -> DeckState:
+    """Remove the voter's newest vote and bring its card back.
+
+    "Newest" means first cast, not last changed: it is the highest row ID, because times can tie.
+    Votes on withdrawn talks and removed questions are passed over and kept. Undoing a talk puts
+    the position at that talk, even with withdrawn talks between it and the old position, but never
+    later than it already was, so a talk that came back from withdrawal is not left behind. Undoing
+    a question leaves the position alone. With nothing to undo, nothing changes. The caller commits.
+
+    Args:
+        session: The database session.
+        content: The loaded talks and config.
+        lookup: The cards, built once from the content.
+        voter: The voter.
+
+    Returns:
+        The deck state after the undo.
+    """
+    newest = session.scalar(
+        select(Vote).where(Vote.voter_id == voter.id, in_deck(content)).order_by(Vote.id.desc()).limit(1)
+    )
+    if newest is not None:
+        if newest.card_kind is CardKind.TALK:
+            voter.position = min(voter.position, voter.card_order.index(newest.card_id))
+        session.delete(newest)
+        session.flush()
+    return deck_state(session, content, lookup, voter)
+
+
+class ReviewItem(BaseModel):
+    """One line on the review page.
+
+    Attributes:
+        card: The card the voter answered.
+        value: Their answer.
+    """
+
+    card: Card
+    value: VoteValue
+
+
+def list_votes(
+    session: Session, content: Content, lookup: CardLookup, voter: Voter, value: VoteValue | None = None
+) -> list[ReviewItem]:
+    """List the cards the voter has answered, in the order they first answered them.
+
+    A vote changed on the review page keeps its place. Withdrawn talks and questions no longer
+    in the config are left out.
+
+    Args:
+        session: The database session.
+        content: The loaded talks and config.
+        lookup: The cards, built once from the content.
+        voter: The voter.
+        value: Only list votes with this value, or None for all of them.
+
+    Returns:
+        The answered cards with their values, oldest first.
+    """
+    query = select(Vote).where(Vote.voter_id == voter.id, in_deck(content)).order_by(Vote.id)
+    if value is not None:
+        query = query.where(Vote.value == value)
+
+    cards = {CardKind.TALK: lookup.talks, CardKind.QUESTION: lookup.questions}
+    return [ReviewItem(card=cards[vote.card_kind][vote.card_id], value=vote.value) for vote in session.scalars(query)]
