@@ -11,8 +11,8 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 
 ## Section 2: Voting Rules
 
-- [ ] Step 1: Create voters with a balanced card order
-- [ ] Step 2: Choose the next card
+- [x] Step 1: Create voters with a balanced card order
+- [x] Step 2: Choose the next card
 - [ ] Step 3: Record and change votes
 - [ ] Step 4: Undo votes and list them for review
 
