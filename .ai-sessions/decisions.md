@@ -102,3 +102,5 @@
   Answer: No. "We don't need to vendor the python rules, just use them here."
 - D-0039 (2026-12-16): Are the small details right?
   Answer: Yes: a stopping point every 20 talks, Skip and Undo buttons, least-voted talks first with ties shuffled, questions placed by config, and arrow keys on a computer.
+- D-0040 (2026-12-16): Can voters skip a community question?
+  Answer: "No, we need those. Make it required."

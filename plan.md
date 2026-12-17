@@ -538,6 +538,7 @@ These decisions apply to every step.
      - "I'd go", "Not for me", "Can't miss it", Skip, and Undo each do their job by button
      - Right, left, and up arrows, S, and U do the same, and do nothing while a dialog is open
      - A question card is labeled "Question from the organizers" and offers Yes, No, and Super yes
+     - A question card has no Skip button, the S key does nothing on it, and the next talk appears only after an answer
      - The header shows how many talks were voted on, and the button shows how many "Can't miss it" votes are left
      - Reloading the page returns to the same card
      - After a vote, keyboard focus moves to the new card and a live region announces its title

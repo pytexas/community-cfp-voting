@@ -129,6 +129,7 @@ The owner's answers are in `.ai-sessions/decisions.md`, cited here by ID.
 
 - Planned (Voting App): Questions are cards in the same deck, in sage and labeled "Question from the organizers" [D-0032].
 - Planned (Voting App): They are answered Yes, No, or Super yes, with the same swipes, buttons, and keys as talks [D-0011].
+- Planned (Voting App): A question is required: it has no Skip, the server refuses a skip on one, and the next card waits for an answer [D-0040].
 - Planned (Voting App): They come from `config.toml`, with no limit on how many [D-0011].
 - Planned (Voting App): A question appears once the voter has passed the number of talks in its `after` value, in file order when several are due [D-0039].
 - Planned (Voting App): A question added during voting appears on the next visit of any voter already past its `after` value.
