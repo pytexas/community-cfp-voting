@@ -1,6 +1,10 @@
 # ABOUTME: Task runner recipes; `just check` is the local gate (no pre-commit).
 # ABOUTME: `just setup` installs everything a fresh clone needs.
 
+host := "pytexas@infra.pytx.org"
+remote_dir := "/srv/pytexas/community-cfp-voting"
+image := "cfp-voting"
+
 default:
     @just --list
 
@@ -44,3 +48,61 @@ fmt:
 
 test:
     uv run pytest
+
+# Build the image, run it on the example files with throwaway secrets, and check /health and the PDF.
+smoke:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="cfp-voting-smoke-$$"
+    trap 'docker rm --force --volumes "$name" >/dev/null 2>&1 || true' EXIT
+    docker build --tag {{ image }}:smoke .
+    docker run --detach --name "$name" \
+        --env IP_HASH_KEY="smoke-only-key-not-a-secret-0123456789" \
+        --env DASHBOARD_PASSWORD="smoke-only-password" \
+        --volume "$PWD/talks.example.json:/config/talks.json:ro" \
+        --volume "$PWD/config.example.toml:/config/config.toml:ro" \
+        {{ image }}:smoke >/dev/null
+    test "$(docker exec "$name" id -u)" != "0"
+    docker exec -i "$name" python - <<'PY'
+    import base64
+    import time
+    import urllib.request
+
+    for _ in range(30):
+        try:
+            urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2)
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        raise SystemExit("smoke: /health never answered")
+    token = base64.b64encode(b"organizer:smoke-only-password").decode()
+    request = urllib.request.Request(
+        "http://127.0.0.1:8000/dashboard/report.pdf", headers={"Authorization": f"Basic {token}"}
+    )
+    body = urllib.request.urlopen(request, timeout=30).read()
+    if not body.startswith(b"%PDF"):
+        raise SystemExit("smoke: the report is not a PDF")
+    print(f"smoke: ok, PDF of {len(body)} bytes")
+    PY
+
+# Check data/anonymized/talks.json and data/config.toml, then copy those two files to the host.
+push-data:
+    uv run python -m cfp_voting.content.check --talks data/anonymized/talks.json --config data/config.toml
+    scp data/anonymized/talks.json {{ host }}:{{ remote_dir }}/data/anonymized/talks.json
+    scp data/config.toml {{ host }}:{{ remote_dir }}/data/config.toml
+
+# Back up the votes on the host, copy the backup to backups/, and remove it from the host.
+backup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    file="backup-$stamp.sqlite3"
+    mkdir -p backups
+    ssh {{ host }} "set -e; cd {{ remote_dir }}; \
+        docker compose exec -T voting python -m cfp_voting.backup --database /data/votes.sqlite3 --output /tmp/$file; \
+        docker compose cp voting:/tmp/$file ./$file; \
+        docker compose exec -T voting rm /tmp/$file"
+    scp {{ host }}:{{ remote_dir }}/$file backups/$file
+    ssh {{ host }} "rm {{ remote_dir }}/$file"
+    echo "Saved backups/$file"

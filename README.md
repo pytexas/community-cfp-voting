@@ -215,3 +215,44 @@ To change the schema:
 3. Read the new file in `src/cfp_voting/migrations/versions/` and fix anything autogenerate got wrong.
 4. Run `just migrate` and `just check`.
    A test fails when the migrations and the models disagree.
+
+## Docker
+
+`docker-compose.yml` defines one service, `voting`.
+It exposes port 8000 to the reverse proxy and publishes nothing to the host.
+The container runs as a non-root user that owns `/data`.
+Votes live in the named volume `voting_data`, mounted at `/data`.
+`data/anonymized/talks.json` and `data/config.toml` are mounted read-only at `/config/talks.json` and `/config/config.toml`.
+The image never holds `data/`, because `.dockerignore` lists it.
+On start the container runs `alembic upgrade head`, then the app.
+A health check calls `/health` every minute with Python, because the image has no curl.
+
+The `.env` file next to `docker-compose.yml` needs these variables:
+
+| Variable | Needed | Value |
+|---|---|---|
+| `IP_HASH_KEY` | yes | At least 32 random characters |
+| `DASHBOARD_PASSWORD` | yes | The shared dashboard password |
+| `LOG_LEVEL` | no | A standard logging level name |
+
+The compose file sets `DATABASE_PATH`, `TALKS_PATH`, `CONFIG_PATH`, and `TRUSTED_PROXIES` (`172.16.0.0/12`) itself.
+
+Run `just smoke` to build the image, start it on the example files with throwaway secrets, wait for `/health`, download the PDF report, and remove the container.
+It uses plain `docker` and never touches `data/`.
+
+## Operations
+
+The host is `pytexas@infra.pytx.org` and the folder is `/srv/pytexas/community-cfp-voting`.
+Both are variables at the top of the `justfile`.
+
+- **Change the dates:** edit `opens_at` or `closes_at` in `data/config.toml`, run `just push-data`, and restart the service on the host.
+- **Add a question:** add a `[[questions]]` table to `data/config.toml` with a unique `id`, run `just push-data`, and restart.
+- **Withdraw a talk:** set `"withdrawn": true` on it in `data/anonymized/talks.json`, run `just push-data`, and restart.
+- **Push data:** `just push-data` runs `python -m cfp_voting.content.check` on both files, and only if that passes copies those two files, by name, to the same paths on the host.
+  It stops with the problem printed when a file is invalid.
+- **Restart:** on the host, run `docker compose restart voting` in the folder.
+  The app reads both files at start, so a restart is what makes a push take effect.
+- **Back up:** `just backup` runs `python -m cfp_voting.backup` in the container, copies the result to `backups/` with a UTC timestamp in its name, and removes it from the host.
+  The copy includes rows still in the WAL file and is safe while the app is writing.
+  It refuses to overwrite a file and exits 1 with a message when the database is missing.
+  Run it every day while voting is open.

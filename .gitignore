@@ -234,3 +234,4 @@ src/cfp_voting/static/generated/
 *.sqlite3
 *.sqlite3-*
 .tools/
+backups/

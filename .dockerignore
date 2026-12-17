@@ -1,0 +1,17 @@
+# ABOUTME: Keeps private data, secrets, and local files out of the build context.
+# ABOUTME: data/ holds speaker details and must be listed before the first build.
+data/
+.env
+.git/
+.ai-sessions/
+.venv/
+.tools/
+tests/
+*.sqlite3*
+backups/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+**/__pycache__/
+commit-msg.md
+goal.md

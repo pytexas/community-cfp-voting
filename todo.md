@@ -49,7 +49,7 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 
 ## Section 8: Packaging and Operations
 
-- [ ] Step 1: Build the Docker image
-- [ ] Step 2: Copy data up and back up votes
+- [x] Step 1: Build the Docker image
+- [x] Step 2: Copy data up and back up votes
 - [ ] Step 3: Add continuous integration
 - [ ] Step 4: Check the whole app against the spec
