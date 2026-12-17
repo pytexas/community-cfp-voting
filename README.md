@@ -74,6 +74,17 @@ Match the rows to committee scores by `code`.
 A code or title that starts with `=`, `+`, `-`, `@`, or with a space, tab, line break, or invisible character gets a leading apostrophe, so a spreadsheet reads it as text.
 The file is UTF-8 with a byte order mark so Excel shows accents correctly, and its name carries the date in US Central time.
 
+### PDF Report
+
+`GET /dashboard/report.pdf` downloads the results as a PDF, with `?include_flagged=true` to include flagged voters.
+The Download PDF Report button on the dashboard does the same and keeps the current flagged choice.
+The file is named `community-voting-results-YYYY-MM-DD.pdf`, dated in US Central time.
+The sections are always Summary, Top 25, Community Questions, Full Ranking, and How to Read This, in that order.
+To change the wording or layout, edit `src/cfp_voting/reports/templates/report.html`.
+To change the fonts, colors, or page setup, edit `src/cfp_voting/reports/templates/report.css`.
+The report reads only files inside the package, so it never makes a network request.
+The ranking explanation comes from `results/service.py`, the same text the dashboard shows.
+
 ## Browser Tests
 
 The tests in `tests/browser/` drive the real app in headless Chromium on a 390 by 844 touch screen.

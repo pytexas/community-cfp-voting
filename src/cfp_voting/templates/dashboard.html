@@ -31,6 +31,7 @@
     {% if results.include_flagged %}Flagged voters are included.{% else %}Flagged voters are left out.{% endif %}
     <a href="{{ flag_url }}" class="min-h-11 inline-flex items-center underline text-(--link)">{% if results.include_flagged %}Leave them out{% else %}Include them{% endif %}</a>
   </p>
+  <p class="mb-4"><a href="{{ report_url }}" class="inline-flex min-h-11 min-w-11 items-center rounded-lg bg-orange px-6 py-2 font-bold text-ink">Download PDF Report</a></p>
   <p class="mb-6 text-sm text-(--muted-text)">The results are one data point and do not decide the program.</p>
 
   <section aria-labelledby="totals-heading" class="panel">

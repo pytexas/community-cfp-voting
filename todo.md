@@ -44,8 +44,8 @@ Mirrors plan.md, one checkbox per step; check off each step as it finalizes.
 
 ## Section 7: PDF Report
 
-- [ ] Step 1: Create the report template
-- [ ] Step 2: Download the report from the dashboard
+- [x] Step 1: Create the report template
+- [x] Step 2: Download the report from the dashboard
 
 ## Section 8: Packaging and Operations
 

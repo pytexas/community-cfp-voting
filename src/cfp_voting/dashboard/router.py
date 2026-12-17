@@ -20,6 +20,7 @@ from cfp_voting.dashboard.service import (
 )
 from cfp_voting.dependencies import ContextDep, NowDep, SessionDep, require_same_origin  # noqa: TC001  (read at runtime)
 from cfp_voting.errors import ApiError, ErrorOut
+from cfp_voting.reports.service import render_report, report_filename
 from cfp_voting.results.service import RANKING_EXPLANATION, calculate_results
 
 if TYPE_CHECKING:
@@ -62,6 +63,7 @@ def render_dashboard(
         "talks": sort_talks(results.talks, view.sort, view.direction),
         "headers": column_headers(view.sort, view.direction, view.include_flagged),
         "flag_url": dashboard_url(view.sort, view.direction, not view.include_flagged),
+        "report_url": f"/dashboard/report.pdf?include_flagged={'true' if view.include_flagged else 'false'}",
         "flag_labels": FLAG_LABELS,
         "explanation": RANKING_EXPLANATION,
         "groups": groups,
@@ -112,6 +114,28 @@ def results_csv(context: ContextDep, session: SessionDep, now: NowDep, include_f
     session.commit()
     headers = {"Content-Disposition": f'attachment; filename="{csv_filename(now)}"'}
     return Response(build_csv(results), media_type="text/csv", headers=headers)
+
+
+@router.get("/report.pdf")
+def report_pdf(context: ContextDep, session: SessionDep, now: NowDep, include_flagged: bool = False) -> Response:
+    """Download the results as a PDF report.
+
+    Args:
+        context: The app's startup objects.
+        session: The request's session.
+        now: The current time, for the report and the file name.
+        include_flagged: Whether flagged voters are counted.
+
+    Returns:
+        A PDF attachment.
+    """
+    results = calculate_results(session, context.content, include_flagged)
+
+    # Rendering takes seconds. Close the session first, so its write lock never holds up a voter.
+    session.close()
+    pdf = render_report(results, context.content.config, now)
+    headers = {"Content-Disposition": f'attachment; filename="{report_filename(now)}"'}
+    return Response(pdf, media_type="application/pdf", headers=headers)
 
 
 def save_and_return(
