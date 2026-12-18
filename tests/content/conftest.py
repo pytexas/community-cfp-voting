@@ -17,12 +17,10 @@ super_votes = 3
 [[questions]]
 id = "first-timer"
 text = "Is this your first PyTexas?"
-after = 5
 
 [[questions]]
 id = "workshops"
 text = "Would you join a workshop day?"
-after = 10
 detail = "A full-day, hands-on session before the conference."
 """
 

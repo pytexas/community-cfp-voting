@@ -175,9 +175,18 @@ class TestLoadConfig:
 
     def test_unknown_question_key_is_refused(self, write_talks: WriteTalks, write_config: WriteConfig) -> None:
         """A typo inside a question names the question's position and the key."""
-        config_text = '[[questions]]\nid = "a"\ntext = "Q"\nafter = 1\nextra_note = "x"\n'
+        config_text = '[[questions]]\nid = "a"\ntext = "Q"\nextra_note = "x"\n'
 
         with pytest.raises(ContentError, match=r"questions.*entry 1.*extra_note"):
+            load_content(write_talks(valid_talks()), write_config(config_text))
+
+    def test_question_with_the_removed_after_key_is_refused(
+        self, write_talks: WriteTalks, write_config: WriteConfig
+    ) -> None:
+        """Questions always come first, so a config that times one with the old `after` key is refused by name."""
+        config_text = '[[questions]]\nid = "a"\ntext = "Q"\nafter = 5\n'
+
+        with pytest.raises(ContentError, match=r"config\.toml, questions, entry 1, after: unknown field; remove it"):
             load_content(write_talks(valid_talks()), write_config(config_text))
 
     @pytest.mark.parametrize("question_id", ["a/b", "a%2Fb", "a b", "a?b", "a#b", "é", "a.b"])
@@ -185,7 +194,7 @@ class TestLoadConfig:
         self, write_talks: WriteTalks, write_config: WriteConfig, question_id: str
     ) -> None:
         """A question id is part of a vote's address, so only letters, digits, hyphens, and underscores pass."""
-        config_text = f'[[questions]]\nid = "{question_id}"\ntext = "Q"\nafter = 0\n'
+        config_text = f'[[questions]]\nid = "{question_id}"\ntext = "Q"\n'
 
         with pytest.raises(ContentError, match=r"questions, entry 1, id: .*letters, digits, hyphens, and underscores"):
             load_content(write_talks(valid_talks()), write_config(config_text))
@@ -194,7 +203,7 @@ class TestLoadConfig:
         self, write_talks: WriteTalks, write_config: WriteConfig
     ) -> None:
         """The ids the example file uses are allowed."""
-        config_text = '[[questions]]\nid = "First_timer-2"\ntext = "Q"\nafter = 0\n'
+        config_text = '[[questions]]\nid = "First_timer-2"\ntext = "Q"\n'
 
         content = load_content(write_talks(valid_talks()), write_config(config_text))
 
@@ -239,7 +248,7 @@ class TestLoadFiles:
         latin_talks = tmp_path / "latin.json"
         latin_talks.write_bytes('[{"code": "T-1", "title": "Caf\u00e9", "description": "x"}]'.encode("latin-1"))
         latin_config = tmp_path / "latin.toml"
-        latin_config.write_bytes('[[questions]]\nid = "a"\ntext = "Caf\u00e9"\nafter = 0\n'.encode("latin-1"))
+        latin_config.write_bytes('[[questions]]\nid = "a"\ntext = "Caf\u00e9"\n'.encode("latin-1"))
 
         with pytest.raises(ContentError, match=r"latin\.json.*UTF-8"):
             load_content(latin_talks, write_config(""))

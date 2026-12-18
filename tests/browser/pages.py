@@ -8,10 +8,9 @@ if TYPE_CHECKING:
 
     from tests.browser.conftest import LiveApp
 
-QUESTION = '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\nafter = 1\n'
-QUESTION_AFTER_TWO = '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\nafter = 2\n'
+QUESTION = '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\n'
 QUESTION_WITH_DETAIL = (
-    '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\nafter = 1\n'
+    '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\n'
     'detail = "We ask so the **organizers** can plan a welcome table."\n'
 )
 LONG_LINE = "x" * 120

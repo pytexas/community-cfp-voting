@@ -149,7 +149,7 @@ class TestFlaggedVoters:
         Returns:
             The content.
         """
-        return make_content(talk_count=2, questions=[Question(id="first-timer", text="First time?", after=1)])
+        return make_content(talk_count=2, questions=[Question(id="first-timer", text="First time?")])
 
     @pytest.fixture(autouse=True)
     def votes(self, session: AsyncSession, cast_many: Callable[..., Awaitable[None]], loop_thread: LoopThread) -> None:
@@ -291,8 +291,8 @@ class TestQuestionResults:
         self, session: AsyncSession, make_content: Callable[..., Content], cast_many: Callable[..., Awaitable[None]]
     ) -> None:
         questions = [
-            Question(id="first-timer", text="Is this your first PyTexas?", after=1),
-            Question(id="workshops", text="Would you join a workshop day?", after=2),
+            Question(id="first-timer", text="Is this your first PyTexas?"),
+            Question(id="workshops", text="Would you join a workshop day?"),
         ]
         content = make_content(talk_count=2, questions=questions)
         await cast_many(session, "first-timer", {YES: 3, NO: 2, SUPER: 1}, kind=CardKind.QUESTION)
@@ -322,7 +322,7 @@ class TestQuestionResults:
     async def test_a_question_does_not_count_as_a_talk_vote_even_with_a_matching_code(
         self, session: AsyncSession, make_content: Callable[..., Content], cast_many: Callable[..., Awaitable[None]]
     ) -> None:
-        content = make_content(talk_count=1, questions=[Question(id="T-001", text="Same name?", after=0)])
+        content = make_content(talk_count=1, questions=[Question(id="T-001", text="Same name?")])
         await cast_many(session, "T-001", {YES: 2}, kind=CardKind.QUESTION)
 
         results = await calculate_results(session, content, include_flagged=False)

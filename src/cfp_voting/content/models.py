@@ -35,13 +35,11 @@ class Question(StrictModel):
         id: The question's unique identifier. It becomes part of a web address, so it holds only letters,
             digits, hyphens, and underscores.
         text: The question the voter answers.
-        after: The number of talks a voter must pass before the question is due.
         detail: Optional Markdown shown when the card is expanded.
     """
 
     id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     text: str = Field(min_length=1)
-    after: int = Field(ge=0)
     detail: str | None = None
 
 

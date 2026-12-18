@@ -6,7 +6,7 @@
   <script defer src="/static/generated/alpine.min.js"></script>
 {% endblock %}
 {% block body %}
-<div x-data="deck" class="deck-shell" :class="{ 'is-inline': inline }" :style="{ '--bar-height': barHeight + 'px' }">
+<div x-data="deck" class="deck-shell" :class="{ 'is-inline': inline, 'is-contained': contained && card && !paused }" :style="{ '--bar-height': barHeight + 'px' }">
   <header class="deck-header">
     <img src="/static/pytexas2027_logo.svg" alt="PyTexas 2027" class="deck-logo">
     <p id="progress" class="deck-progress" x-text="seenLabel"></p>
@@ -25,7 +25,7 @@
     </section>
 
     <article id="card" tabindex="-1" aria-labelledby="card-title" class="deck-card" x-cloak
-             x-show="card && !paused" :data-kind="card?.kind" :data-pan="expanded || !cardFits ? 'y' : 'none'"
+             x-show="card && !paused" :data-kind="card?.kind" :data-pan="cardFits ? 'none' : 'y'"
              :class="{ 'is-leaving': leaving }" :aria-busy="busy" :data-ready="settled && !busy"
              @click="tapCard($event)" @pointerdown="pointerDown($event)" @dragstart.prevent>
       <p class="deck-prompt" x-text="card?.kind === 'question' ? 'Question from the organizers' : 'Would you go to this talk?'"></p>
@@ -38,7 +38,10 @@
         </template>
       </h2>
       <p class="deck-hint" x-cloak x-show="card?.description_html" x-text="expanded ? 'Tap to hide the description' : 'Tap to read the description'"></p>
-      <div id="card-description" class="description" x-cloak x-show="expanded" x-html="card?.description_html"></div>
+      <div id="card-description" class="description" x-cloak x-show="expanded" x-html="card?.description_html"
+           :data-scrolls="descriptionScrolls" :data-more="moreBelow" :tabindex="descriptionScrolls ? 0 : null"
+           :role="descriptionScrolls ? 'region' : null" :aria-label="descriptionScrolls ? 'Description' : null"
+           @scroll.passive="measureDescription()"></div>
     </article>
 
     <p id="drag-label" class="deck-stamp" aria-hidden="true" :data-value="dragValue" x-cloak x-show="dragLabel" x-text="dragLabel"></p>

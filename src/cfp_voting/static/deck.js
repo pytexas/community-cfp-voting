@@ -15,6 +15,10 @@ const DOCK_ABOVE = 0.4;
 const UNDOCK_BELOW = 0.35;
 let settleTimer;
 
+// The card stays on screen, with its description scrolling inside it, while the description can keep at least
+// this many root font sizes of height. With less room than that, the card grows and the page scrolls.
+const MIN_DESCRIPTION_REMS = 6;
+
 // Swiping. A press that moves less than the slop is a tap. The threshold is a quarter of the card's width
 // but never more than MAX_THRESHOLD, so a narrow card still takes a short swipe.
 const SLOP = 10;
@@ -52,7 +56,10 @@ document.addEventListener('alpine:init', () => {
     settled: false,
     expanded: false,
     inline: false,
+    contained: false,
     cardFits: true,
+    descriptionScrolls: false,
+    moreBelow: false,
     leaving: false,
     dragLabel: '',
     dragValue: '',
@@ -65,7 +72,9 @@ document.addEventListener('alpine:init', () => {
       window.addEventListener('keydown', (event) => this.onKey(event));
       window.addEventListener('resize', () => this.fit());
       new ResizeObserver(() => this.fit()).observe(document.getElementById('actions'));
-      new ResizeObserver(() => this.measureCard()).observe(document.getElementById('card'));
+      const measure = new ResizeObserver(() => this.measureCard());
+      measure.observe(document.getElementById('card'));
+      measure.observe(document.getElementById('card-description'));
 
       // Anything that is not a clean release puts the card back.
       window.addEventListener('pointermove', (event) => this.pointerMove(event));
@@ -79,8 +88,15 @@ document.addEventListener('alpine:init', () => {
       });
     },
 
+    // Up votes only when the whole card is on screen. A card too tall for that scrolls the page instead.
     get canSwipeUp() {
-      return !this.expanded && this.cardFits;
+      return this.cardFits;
+    },
+
+    // True while the description has more text than fits and focus is inside it, so the arrow keys scroll it.
+    get readingDescription() {
+      const focused = document.activeElement;
+      return this.descriptionScrolls && Boolean(focused) && Boolean(focused.closest('#card-description'));
     },
 
     get seenLabel() {
@@ -173,6 +189,7 @@ document.addEventListener('alpine:init', () => {
       }
       if (!this.card.description_html || event.target.closest('a, #card-description')) return;
       this.expanded = !this.expanded;
+      this.remeasure();
     },
 
     // Starts tracking a press. Nothing moves until it travels past the slop, so a tap and a link still work.
@@ -187,18 +204,23 @@ document.addEventListener('alpine:init', () => {
       }
       gesture.poisoned = false;
       gesture.suppressClick = false;
+      this.measureCard();
 
       // A mouse drag over the description selects text, so it does not swipe.
       const selecting = event.pointerType === 'mouse' && event.target.closest('#card-description');
       if (!event.isPrimary || !this.accepting || !this.card || this.paused || selecting) return;
       if (document.querySelector(OPEN_DIALOG)) return;
       const card = document.getElementById('card');
+
+      // A vertical drag on a description with more text than fits scrolls that text, so it never votes.
+      const onScrollingText = this.descriptionScrolls && Boolean(event.target.closest('#card-description'));
       gesture.start = {
         id: event.pointerId,
         x: event.clientX,
         y: event.clientY,
         rect: card.getBoundingClientRect(),
         threshold: Math.min(MAX_THRESHOLD, card.offsetWidth / 4),
+        up: this.canSwipeUp && !onScrollingText,
         dragging: false,
       };
     },
@@ -266,13 +288,13 @@ document.addEventListener('alpine:init', () => {
       const horizontal = Math.abs(dx) >= Math.abs(dy);
       let value = '';
       if (horizontal && Math.abs(dx) >= start.threshold) value = dx > 0 ? SWIPE_VALUES.right : SWIPE_VALUES.left;
-      if (!horizontal && dy < 0 && -dy >= start.threshold && this.canSwipeUp) value = SWIPE_VALUES.up;
+      if (!horizontal && dy < 0 && -dy >= start.threshold && start.up) value = SWIPE_VALUES.up;
       const choice = this.card.choices.find((candidate) => candidate.value === value);
       this.dragValue = choice ? value : '';
       this.dragLabel = choice ? choice.label : '';
 
       if (reducedMotion()) return;
-      const lift = this.canSwipeUp ? Math.min(dy, 0) : 0;
+      const lift = start.up ? Math.min(dy, 0) : 0;
       const tilt = Math.max(-MAX_TILT_DEGREES, Math.min(MAX_TILT_DEGREES, dx / 12));
       const card = document.getElementById('card');
       card.style.transition = 'none';
@@ -355,10 +377,12 @@ document.addEventListener('alpine:init', () => {
       if (!value || this.paused || (!this.card && !this.finished)) return;
       if (document.activeElement && document.activeElement.closest(BLOCKING)) return;
       if (document.querySelector(OPEN_DIALOG)) return;
+      if (event.key.startsWith('Arrow') && this.readingDescription) return;
 
-      // With a description open, Up scrolls the page. Otherwise it votes, and the page stays put.
+      // On a card too tall for the screen, Up scrolls the page. Otherwise it votes, and the page stays put.
       if (event.key === 'ArrowUp') {
-        if (this.expanded) return;
+        this.measureCard();
+        if (!this.cardFits) return;
         event.preventDefault();
       }
       if (event.repeat) return;
@@ -417,9 +441,14 @@ document.addEventListener('alpine:init', () => {
       this.loaded = true;
       if (!arrived) return;
 
-      this.expanded = false;
+      // A new card starts with its description showing. The voter can hide it.
+      this.expanded = Boolean(state.card && state.card.description_html);
       this.done = false;
       this.settle();
+      this.$nextTick(() => {
+        document.getElementById('card-description').scrollTop = 0;
+        this.measureCard();
+      });
       if (state.at_stop) {
         this.announcement = '';
         this.$nextTick(() => {
@@ -448,13 +477,55 @@ document.addEventListener('alpine:init', () => {
       this.measureCard();
     },
 
-    // A closed card that reaches below the visible area has to be scrolled, so it must not trap vertical touches.
+    // Measures the card once the page shows a change to it, so the next touch reads the card as it is now.
+    remeasure() {
+      this.$nextTick(() => this.measureCard());
+    },
+
+    // Reads the card as it is drawn now: whether it can stay on screen with its description scrolling inside it,
+    // whether all of it is on screen, and whether the description has more text than fits.
+    // A card that reaches below the visible area has to be scrolled, so it must not trap vertical touches.
     measureCard() {
       const card = document.getElementById('card');
       const bar = document.getElementById('actions');
       if (gesture.start || card.getClientRects().length === 0) return;
+      const contained = this.roomForCard(card);
+      if (contained !== this.contained) {
+        this.contained = contained;
+        this.remeasure();
+      }
       const floor = !this.inline && bar.getClientRects().length > 0 ? bar.getBoundingClientRect().top : window.innerHeight;
       this.cardFits = card.getBoundingClientRect().bottom + window.scrollY <= floor + 1;
+      this.measureDescription();
+    },
+
+    // Says whether the card can stay between the header and the vote bar. Every number read here is the same
+    // whichever way the card is laid out, so the answer cannot flip back and forth.
+    roomForCard(card) {
+      if (this.inline) return false;
+      const description = document.getElementById('card-description');
+      const footer = document.querySelector('.deck-footer');
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const edges = card.offsetHeight - card.clientHeight + parseFloat(getComputedStyle(card).paddingBottom);
+
+      // What the card needs: everything above the description, and a few lines of the description when it shows.
+      const shown = description.getClientRects().length > 0;
+      const parts = [...card.children].filter((part) => part !== description && part.getClientRects().length > 0);
+      const partsEnd = Math.max(0, ...parts.map((part) => part.offsetTop + part.offsetHeight));
+      const needed = shown ? description.offsetTop + MIN_DESCRIPTION_REMS * rem + edges : partsEnd + edges;
+
+      // What the window leaves: from the card's top edge down to the footer link above the vote bar.
+      let top = 0;
+      for (let box = card; box; box = box.offsetParent) top += box.offsetTop;
+      const below = footer.offsetHeight + parseFloat(getComputedStyle(footer).marginTop) + rem;
+      return needed <= window.innerHeight - this.barHeight - below - top;
+    },
+
+    measureDescription() {
+      const description = document.getElementById('card-description');
+      const hidden = description.scrollHeight - description.clientHeight;
+      this.descriptionScrolls = this.contained && hidden > 1;
+      this.moreBelow = this.descriptionScrolls && description.scrollTop < hidden - 1;
     },
 
     // Holds back votes for a moment after a card appears.

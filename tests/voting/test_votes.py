@@ -104,7 +104,7 @@ class TestRecordVote:
         send_vote: Callable[..., Awaitable[DeckState]],
     ) -> None:
         """A question has no place in the talk order."""
-        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?", after=0)])
+        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?")])
         voter = await ordered_voter(session, content)
 
         state = await send_vote(session, content, voter, "q1", VoteValue.YES)
@@ -122,7 +122,7 @@ class TestRecordVote:
         send_vote: Callable[..., Awaitable[DeckState]],
     ) -> None:
         """Questions take yes, no, and super only, and nothing is saved for a skip."""
-        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?", after=0)])
+        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?")])
         voter = await ordered_voter(session, content)
 
         with pytest.raises(ValueNotAllowedError):
@@ -214,19 +214,37 @@ class TestCardErrors:
         assert await count_votes(session, voter) == 0
         assert voter.position == 0
 
-    async def test_a_question_that_is_not_due_is_not_current(
+    async def test_a_talk_is_not_current_while_a_question_is_unanswered(
         self,
         session: AsyncSession,
         make_content: Callable[..., Content],
         ordered_voter: Callable[..., Awaitable[Voter]],
         send_vote: Callable[..., Awaitable[DeckState]],
     ) -> None:
-        """A question waits until the voter has passed enough talks."""
-        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?", after=3)])
+        """Questions come first, so the first talk waits for the answer and nothing is saved for it."""
+        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?")])
         voter = await ordered_voter(session, content)
 
         with pytest.raises(CardNotCurrentError):
-            await send_vote(session, content, voter, "q1")
+            await send_vote(session, content, voter, "T-001")
+
+        assert await count_votes(session, voter) == 0
+        assert voter.position == 0
+
+    async def test_a_later_question_is_not_current_while_an_earlier_one_is_unanswered(
+        self,
+        session: AsyncSession,
+        make_content: Callable[..., Content],
+        ordered_voter: Callable[..., Awaitable[Voter]],
+        send_vote: Callable[..., Awaitable[DeckState]],
+    ) -> None:
+        """Questions are answered in file order."""
+        questions = [Question(id="q1", text="Stay for the keynote?"), Question(id="q2", text="Join the sprints?")]
+        content = make_content(questions=questions)
+        voter = await ordered_voter(session, content)
+
+        with pytest.raises(CardNotCurrentError):
+            await send_vote(session, content, voter, "q2")
 
     @pytest.mark.parametrize("sent_id", ["T-001", "t-0000000000000000", "q-missing", ""])
     async def test_an_id_that_matches_no_card_raises_unknown_card(
@@ -333,7 +351,7 @@ class TestSuperVotes:
         send_vote: Callable[..., Awaitable[DeckState]],
     ) -> None:
         """A voter with a super yes on a question can still spend all five on talks."""
-        content = make_content(talk_count=10, questions=[Question(id="q1", text="Stay for the keynote?", after=0)])
+        content = make_content(talk_count=10, questions=[Question(id="q1", text="Stay for the keynote?")])
         voter = await ordered_voter(session, content)
         await send_vote(session, content, voter, "q1", VoteValue.SUPER)
         for number in range(1, 6):
@@ -350,13 +368,14 @@ class TestSuperVotes:
         ordered_voter: Callable[..., Awaitable[Voter]],
         send_vote: Callable[..., Awaitable[DeckState]],
     ) -> None:
-        """The limit is for talks, so a due question can still get a super yes."""
-        content = make_content(talk_count=10, questions=[Question(id="q1", text="Stay for the keynote?", after=5)])
+        """The limit is for talks, so a question added during voting can still get a super yes."""
+        content = make_content(talk_count=10)
         voter = await ordered_voter(session, content)
         for number in range(1, 6):
             await send_vote(session, content, voter, f"T-{number:03d}", VoteValue.SUPER)
+        with_question = make_content(talk_count=10, questions=[Question(id="q1", text="Stay for the keynote?")])
 
-        state = await send_vote(session, content, voter, "q1", VoteValue.SUPER)
+        state = await send_vote(session, with_question, voter, "q1", VoteValue.SUPER)
 
         assert (await find_vote(session, voter, "q1")).value is VoteValue.SUPER
         assert state.super_votes_left == 0
@@ -433,13 +452,14 @@ class TestStoppingPoint:
         ordered_voter: Callable[..., Awaitable[Voter]],
         send_vote: Callable[..., Awaitable[DeckState]],
     ) -> None:
-        """A question answered at the 20-talk mark is not a stopping point."""
-        content = make_content(talk_count=25, questions=[Question(id="q1", text="Stay for the keynote?", after=20)])
+        """A question added during voting and answered at the 20-talk mark is not a stopping point."""
+        content = make_content(talk_count=25)
         voter = await ordered_voter(session, content)
         for number in range(1, 21):
             await send_vote(session, content, voter, f"T-{number:03d}")
+        with_question = make_content(talk_count=25, questions=[Question(id="q1", text="Stay for the keynote?")])
 
-        state = await send_vote(session, content, voter, "q1")
+        state = await send_vote(session, with_question, voter, "q1")
 
         assert not state.at_stop
 
@@ -678,7 +698,7 @@ class TestSpeedFlag:
         ordered_voter: Callable[..., Awaitable[Voter]],
     ) -> None:
         """Ten talks and ten questions are 20 cards."""
-        questions = [Question(id=f"q{number}", text=f"Question {number}?", after=number) for number in range(10)]
+        questions = [Question(id=f"q{number}", text=f"Question {number}?") for number in range(10)]
         content = make_content(talk_count=10, questions=questions)
         voter = await ordered_voter(session, content)
 

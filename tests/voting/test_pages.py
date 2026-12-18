@@ -291,7 +291,7 @@ class TestHealth:
             assert session.scalar(select(Voter.ip_hash)) is not None
 
 
-QUESTION = '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\nafter = 1\n'
+QUESTION = '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\n'
 TALK_CONTROLS = [("yes", "I'd go"), ("no", "Not for me"), ("super", "Can't miss it"), ("skip", "Skip")]
 QUESTION_CONTROLS = [("yes", "Yes"), ("no", "No"), ("super", "Super yes")]
 
@@ -338,8 +338,8 @@ class TestReviewPage:
     ) -> None:
         client = make_client(questions_toml=QUESTION)
         client.post("/start", headers=SAME_ORIGIN)
-        talk_id, talk_title = cast_current(client, "yes")
         question_id, question_title = cast_current(client, "super")
+        talk_id, talk_title = cast_current(client, "yes")
 
         response = client.get("/review")
 
@@ -347,7 +347,7 @@ class TestReviewPage:
         page_text = parse_page(response.text).text
         assert talk_title in page_text
         assert question_title in page_text
-        assert controls_by_card(response.text) == {talk_id: TALK_CONTROLS, question_id: QUESTION_CONTROLS}
+        assert controls_by_card(response.text) == {question_id: QUESTION_CONTROLS, talk_id: TALK_CONTROLS}
         assert pressed_values(response.text) == {talk_id: "yes", question_id: "super"}
 
     def test_a_control_changes_the_vote_through_the_voting_route(self, make_client: Callable[..., TestClient]) -> None:

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from cfp_voting.voting.models import CardKind, FlagReason, VoteValue
-from tests.dashboard.web import basic_auth, table_rows
+from tests.dashboard.web import basic_auth, read_form, table_rows
 from tests.voting.web import DASHBOARD_PASSWORD, parse_page
 
 if TYPE_CHECKING:
@@ -23,8 +23,8 @@ SUPER = VoteValue.SUPER
 SKIP = VoteValue.SKIP
 LOGIN = basic_auth(DASHBOARD_PASSWORD)
 QUESTIONS = (
-    '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\nafter = 1\n'
-    '[[questions]]\nid = "workshops"\ntext = "Would you join a workshop day?"\nafter = 2\n'
+    '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\n'
+    '[[questions]]\nid = "workshops"\ntext = "Would you join a workshop day?"\n'
 )
 
 # Four talks whose counts differ in every column, so each sort has one right order.
@@ -118,6 +118,40 @@ def hrefs(response_text: str) -> list[str]:
     ]
 
 
+def flagged_switch(html: str) -> tuple[dict[str, str], str]:
+    """Find the switch for flagged voters.
+
+    Args:
+        html: The dashboard's page source.
+
+    Returns:
+        The switch's attributes and its visible label.
+    """
+    (switch,) = [
+        ({name: value or "" for name, value in attributes.items()}, label)
+        for attributes, label in parse_page(html).buttons
+        if attributes.get("role") == "switch"
+    ]
+    return switch
+
+
+def press_flagged_switch(client: TestClient, html: str) -> str:
+    """Send what a browser sends when the switch is pressed: the form's hidden values and the button's own.
+
+    Args:
+        client: The app client.
+        html: The dashboard's page source, holding the switch.
+
+    Returns:
+        The page source of the dashboard the press loads.
+    """
+    attributes, _label = flagged_switch(html)
+    fields = {**read_form(html, "flag-form").values, attributes["name"]: attributes["value"]}
+    response = client.get("/dashboard", params=fields, headers=LOGIN)
+    response.raise_for_status()
+    return response.text
+
+
 class TestContent:
     """The page shows the totals, the ranked table with codes, and the question results."""
 
@@ -162,7 +196,7 @@ class TestContent:
         self, make_client: Callable[..., TestClient], session_factory: sessionmaker[Session]
     ) -> None:
         talks = [{"code": "ZQ-001", "title": "<script>alert(1)</script>", "description": "About it."}]
-        questions = '[[questions]]\nid = "odd"\ntext = "<b>Bold</b> & more?"\nafter = 0\n'
+        questions = '[[questions]]\nid = "odd"\ntext = "<b>Bold</b> & more?"\n'
 
         response = make_client(talks=talks, questions_toml=questions).get("/dashboard", headers=LOGIN)
 
@@ -173,7 +207,7 @@ class TestContent:
 
 
 class TestFlaggedSwitch:
-    """Flagged voters are out by default, in on request, and always counted."""
+    """Flagged voters are out by default, in when the switch is on, and always counted."""
 
     def test_by_default_they_are_out_and_the_page_says_so(self, client: TestClient) -> None:
         response = client.get("/dashboard", headers=LOGIN)
@@ -196,6 +230,60 @@ class TestFlaggedSwitch:
 
         assert "Shared address 2" in text
         assert "Too fast 2" in text
+
+    @pytest.mark.parametrize(("query", "checked"), [("", "false"), ("?include_flagged=true", "true")])
+    def test_it_is_a_switch_named_for_what_it_does_and_marked_with_its_state(
+        self, client: TestClient, query: str, checked: str
+    ) -> None:
+        attributes, label = flagged_switch(client.get(f"/dashboard{query}", headers=LOGIN).text)
+
+        assert attributes["role"] == "switch"
+        assert attributes["aria-checked"] == checked
+        assert attributes["type"] == "submit"
+        assert label == "Include flagged voters"
+
+    @pytest.mark.parametrize(
+        ("query", "sentence"),
+        [("", "Flagged voters are left out."), ("?include_flagged=true", "Flagged voters are included.")],
+    )
+    def test_the_state_is_also_said_in_words_that_the_switch_points_to(
+        self, client: TestClient, query: str, sentence: str
+    ) -> None:
+        html = client.get(f"/dashboard{query}", headers=LOGIN).text
+        attributes, _label = flagged_switch(html)
+
+        assert f'<p id="{attributes["aria-describedby"]}">{sentence}</p>' in html
+
+    def test_pressing_it_when_off_includes_flagged_voters_and_keeps_the_sort_and_direction(
+        self, client: TestClient
+    ) -> None:
+        before = client.get("/dashboard?sort=title&direction=desc", headers=LOGIN).text
+
+        after = press_flagged_switch(client, before)
+
+        assert flagged_switch(after)[0]["aria-checked"] == "true"
+        assert "Flagged voters are included." in after
+        assert next(row for row in table_rows(after, "talk-table") if row[1] == "ZQ-004")[3:7] == ["1", "2", "3", "0"]
+        assert codes_on_page(after) == ORDERS["title", "desc"]
+        assert "/dashboard?sort=title&direction=asc&include_flagged=true" in hrefs(after)
+
+    def test_pressing_it_when_on_leaves_flagged_voters_out_and_keeps_the_sort_and_direction(
+        self, client: TestClient
+    ) -> None:
+        before = client.get("/dashboard?sort=title&direction=desc&include_flagged=true", headers=LOGIN).text
+
+        after = press_flagged_switch(client, before)
+
+        assert flagged_switch(after)[0]["aria-checked"] == "false"
+        assert "Flagged voters are left out." in after
+        assert next(row for row in table_rows(after, "talk-table") if row[1] == "ZQ-004")[3:7] == ["0", "2", "1", "0"]
+        assert codes_on_page(after) == ORDERS["title", "desc"]
+        assert "/dashboard?sort=title&direction=asc" in hrefs(after)
+
+    def test_pressing_it_twice_comes_back_to_the_first_page(self, client: TestClient) -> None:
+        first = client.get("/dashboard?sort=share&direction=desc", headers=LOGIN).text
+
+        assert press_flagged_switch(client, press_flagged_switch(client, first)) == first
 
 
 class TestSorting:
@@ -222,13 +310,6 @@ class TestSorting:
         assert "/dashboard?sort=share&direction=asc&include_flagged=true" in links
         assert "/dashboard?sort=code&direction=asc&include_flagged=true" in links
         assert "/dashboard?sort=would_go&direction=desc&include_flagged=true" in links
-
-    def test_the_flagged_link_keeps_the_sort(self, client: TestClient) -> None:
-        by_default = hrefs(client.get("/dashboard?sort=share&direction=desc", headers=LOGIN).text)
-        included = hrefs(client.get("/dashboard?sort=share&direction=desc&include_flagged=true", headers=LOGIN).text)
-
-        assert "/dashboard?sort=share&direction=desc&include_flagged=true" in by_default
-        assert "/dashboard?sort=share&direction=desc" in included
 
     def test_the_sorted_column_is_marked_for_screen_readers(self, client: TestClient) -> None:
         page = parse_page(client.get("/dashboard?sort=share&direction=desc", headers=LOGIN).text)

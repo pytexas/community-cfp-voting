@@ -58,7 +58,10 @@ MEASURE_LAYOUT = """
   };
   const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
   const controls = [...document.querySelectorAll('a, button')].filter((el) => el.getClientRects().length > 0);
+  const text = document.getElementById('card-description');
   for (const control of controls) {
+    // A link in a description that scrolls inside the card is reached by scrolling the description.
+    if (text.contains(control)) text.scrollTop = control.offsetTop - text.offsetTop;
     let reached = false;
     for (let y = 0; y <= maxScroll + 39 && !reached; y += 40) {
       window.scrollTo(0, Math.min(y, maxScroll));
@@ -73,6 +76,7 @@ MEASURE_LAYOUT = """
     }
     if (!reached) result.unreachable.push(control.textContent.trim());
   }
+  text.scrollTop = 0;
   window.scrollTo(0, 0);
   return result;
 }
@@ -90,9 +94,7 @@ def test_the_title_shows_and_every_control_can_be_reached_at_every_size(
     page.add_init_script(APPLY_ROOT_SIZE)
     begin_voting(page, app)
     if kind == "question":
-        page.get_by_role("button", name="I'd go").click()
         page.get_by_text("Question from the organizers", exact=True).wait_for()
-        wait_until_ready(page)
 
     problems: list[str] = []
     for width, height, percent in SIZES:
@@ -100,13 +102,14 @@ def test_the_title_shows_and_every_control_can_be_reached_at_every_size(
         page.evaluate(SET_ROOT_SIZE, percent)
         page.reload()
         page.locator("#card-title").wait_for()
-        for state in ("closed", "open"):
-            if state == "open":
+        page.locator("#card-description").wait_for()
+        for state in ("open", "closed"):
+            if state == "closed":
                 page.evaluate("document.querySelector('#card-title button').click()")
-                page.locator("#card-description").wait_for()
+                page.locator("#card-description").wait_for(state="hidden")
             measured = page.evaluate(MEASURE_LAYOUT)
             where = f"{width}x{height}@{percent}% {state}"
-            if state == "closed" and not 0 <= measured["titleTop"] <= measured["visibleBottom"] - 24:
+            if not 0 <= measured["titleTop"] <= measured["visibleBottom"] - 24:
                 problems.append(f"{where}: title top {measured['titleTop']} against {measured['visibleBottom']}")
             if measured["scrollY"] != 0:
                 problems.append(f"{where}: arrived scrolled to {measured['scrollY']}")
@@ -254,7 +257,7 @@ def test_the_swap_dialog_shows_the_first_of_five_long_picks_when_it_opens_at_eve
         page.set_viewport_size({"width": width, "height": height})
         page.evaluate("percent => { document.documentElement.style.fontSize = percent + '%'; }", percent)
         wait_until_ready(page)
-        page.keyboard.press("ArrowUp")
+        page.locator("button[data-value=super]").click()
         page.get_by_role("dialog").wait_for()
         where = f"{width}x{height}@{percent}%"
         measured = page.evaluate(MEASURE_OPEN_DIALOG)

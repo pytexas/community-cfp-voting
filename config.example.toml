@@ -26,16 +26,14 @@ dashboard_failures_per_minute = 10
 
 # Community questions, shown as cards in the deck. Each needs a unique id of letters, digits,
 # hyphens, and underscores. Save this file and talks.json as UTF-8.
-# A question is due once the voter has passed `after` talks.
-# `detail` is optional and shown when the card is expanded. Markdown works.
+# Every voter answers the questions first, in the order they are listed here, before any talk.
+# `detail` is optional and shown under the question. Markdown works.
 
 [[questions]]
 id = "first-timer"
 text = "Is this your first PyTexas?"
-after = 5
 
 [[questions]]
 id = "workshop-day"
 text = "Would you join a hands-on workshop day before the conference?"
-after = 15
 detail = "A full day of **guided exercises**, with lunch included."

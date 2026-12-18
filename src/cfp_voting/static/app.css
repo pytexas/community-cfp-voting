@@ -219,7 +219,7 @@ body {
     will-change: transform;
   }
 
-  /* A card that is open, or too tall for the screen, must scroll up and down. Sideways swipes still reach the page. */
+  /* A card too tall for the screen must scroll up and down. Sideways swipes still reach the page. */
   .deck-card[data-pan="y"] {
     touch-action: pan-y;
   }
@@ -330,6 +330,49 @@ body {
     min-height: 12rem;
   }
 
+  /* The card stays between the header and the vote bar, and a long description scrolls inside it. */
+  .is-contained.deck-shell {
+    height: 100dvh;
+  }
+
+  .is-contained .deck-main {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  .is-contained .deck-card {
+    display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+  }
+
+  .is-contained .description {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: none;
+  }
+
+  /* A description with more text than fits takes vertical touches for itself. Sideways swipes still move the card. */
+  .is-contained .description[data-scrolls="true"] {
+    touch-action: pan-y;
+  }
+
+  /* The card is cream or sage in both palettes, so the ring around a focused description is the card's ink. */
+  .description:focus-visible {
+    outline-color: var(--color-ink);
+    outline-offset: 0;
+  }
+
+  /* The last lines fade out while more text is below, and show in full at the end. */
+  .description[data-more="true"] {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3rem), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 3rem), transparent);
+  }
+
   .deck-choices,
   .deck-extras {
     display: grid;
@@ -369,6 +412,50 @@ body {
   .panel {
     background-color: var(--card-background);
     color: var(--page-text);
+  }
+
+  /* The dashboard's switch for flagged voters. It is a submit button, so it works without JavaScript. */
+  .switch {
+    display: inline-flex;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    align-items: center;
+    gap: 0.75rem;
+    border-radius: 0.75rem;
+    cursor: pointer;
+    font-weight: 700;
+    text-align: left;
+    touch-action: manipulation;
+  }
+
+  .switch-track {
+    display: inline-flex;
+    width: 3rem;
+    height: 1.75rem;
+    flex-shrink: 0;
+    align-items: center;
+    border: 2px solid var(--muted-text);
+    border-radius: 9999px;
+    padding: 0 0.125rem;
+    background-color: var(--card-background);
+  }
+
+  .switch-thumb {
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 9999px;
+    background-color: var(--muted-text);
+  }
+
+  /* On: the track fills and the thumb sits right, so the state shows by place as well as by color. */
+  .switch[aria-checked="true"] .switch-track {
+    justify-content: flex-end;
+    border-color: var(--link);
+    background-color: var(--link);
+  }
+
+  .switch[aria-checked="true"] .switch-thumb {
+    background-color: var(--page-background);
   }
 
   .notice {

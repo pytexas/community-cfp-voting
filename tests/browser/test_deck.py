@@ -16,6 +16,7 @@ from tests.browser.pages import (
     begin_voting_on_clock,
     current_title,
     long_talks,
+    many_talks,
     next_card_after,
     wait_until_ready,
 )
@@ -27,8 +28,23 @@ if TYPE_CHECKING:
 
     from tests.browser.conftest import LiveApp
 
-# Keys scroll with an animation, so wait until the page has stopped moving before reading its position.
+# Keys scroll with an animation, so wait until the description has stopped moving before reading its position.
 SETTLED_SCROLL = """
+() => new Promise((resolve) => {
+  const text = document.querySelector('#card-description');
+  let last = -1;
+  let still = 0;
+  const check = () => {
+    still = text.scrollTop === last ? still + 1 : 0;
+    last = text.scrollTop;
+    if (still >= 5) resolve(text.scrollTop);
+    else requestAnimationFrame(check);
+  };
+  check();
+})
+"""
+# The same wait for the page itself, which scrolls when large text leaves no room to keep the card on screen.
+SETTLED_PAGE_SCROLL = """
 () => new Promise((resolve) => {
   let last = -1;
   let still = 0;
@@ -81,15 +97,30 @@ def app(live_app: Callable[..., LiveApp]) -> LiveApp:
     return live_app(talks=long_talks())
 
 
+@pytest.fixture
+def short_app(live_app: Callable[..., LiveApp]) -> LiveApp:
+    """Start the app on talks with one-line descriptions, so every card fits on the screen with its description showing.
+
+    Args:
+        live_app: The app factory.
+
+    Returns:
+        The running app.
+    """
+    return live_app(talks=many_talks())
+
+
 class TestFirstCard:
     """Start leads straight to a card."""
 
-    def test_start_shows_the_first_title_and_the_prompt_but_not_the_description(self, page: Page, app: LiveApp) -> None:
+    def test_start_shows_the_first_title_the_prompt_and_the_description(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
 
         assert current_title(page) in TITLES
         expect(page.get_by_text(PROMPT)).to_be_visible()
-        expect(page.locator("#card-description")).to_be_hidden()
+        expect(page.locator("#card-description")).to_be_visible()
+        expect(page.locator("#card-title button")).to_have_attribute("aria-expanded", "true")
+        expect(page.locator(".deck-hint")).to_have_text("Tap to hide the description")
 
     def test_the_title_is_set_as_text_and_not_as_html(self, page: Page, live_app: Callable[..., LiveApp]) -> None:
         app = live_app(talks=[{"code": "ZQ-001", "title": TITLES[3], "description": "Short."}])
@@ -102,43 +133,47 @@ class TestFirstCard:
     def test_the_description_keeps_its_lists_and_code(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
 
-        page.locator("#card").click()
-
         expect(page.locator("#card-description li")).to_have_count(3)
         expect(page.locator("#card-description pre")).to_be_visible()
 
 
 class TestExpandingACard:
-    """Tapping the card reads the description, and tapping again hides it."""
+    """The description shows from the start. Tapping the card hides it, and tapping again shows it."""
 
-    def test_tap_shows_the_description_and_tap_hides_it(self, page: Page, app: LiveApp) -> None:
+    def test_tap_hides_the_description_and_tap_shows_it(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
 
-        page.locator("#card").tap()
-        expect(page.locator("#card-description")).to_be_visible()
-        page.locator("#card-title").tap()
+        page.locator(".deck-prompt").tap()
         expect(page.locator("#card-description")).to_be_hidden()
+        expect(page.locator(".deck-hint")).to_have_text("Tap to read the description")
+        page.locator("#card-title").tap()
+        expect(page.locator("#card-description")).to_be_visible()
+        expect(page.locator(".deck-hint")).to_have_text("Tap to hide the description")
 
-    def test_enter_and_space_on_the_expand_control_expand_and_collapse(self, page: Page, app: LiveApp) -> None:
+    def test_enter_and_space_on_the_expand_control_collapse_and_expand(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
         control = page.locator("#card-title button")
 
         control.focus()
         page.keyboard.press("Enter")
+        expect(page.locator("#card-description")).to_be_hidden()
+        expect(control).to_have_attribute("aria-expanded", "false")
+        page.keyboard.press("Space")
         expect(page.locator("#card-description")).to_be_visible()
         expect(control).to_have_attribute("aria-expanded", "true")
-        page.keyboard.press("Space")
-        expect(page.locator("#card-description")).to_be_hidden()
 
-    def test_a_new_card_starts_closed(self, page: Page, app: LiveApp) -> None:
+    def test_a_new_card_starts_open_even_when_the_last_one_was_closed(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
-        page.locator("#card").click()
+        page.locator("#card-title button").click()
+        expect(page.locator("#card-description")).to_be_hidden()
         title = current_title(page)
 
         page.get_by_role("button", name="Not for me").click()
         next_card_after(page, title)
 
-        expect(page.locator("#card-description")).to_be_hidden()
+        expect(page.locator("#card-description")).to_be_visible()
+        expect(page.locator("#card-title button")).to_have_attribute("aria-expanded", "true")
+        expect(page.locator(".deck-hint")).to_have_text("Tap to hide the description")
 
 
 class TestVoteButtons:
@@ -182,14 +217,14 @@ class TestKeys:
     @pytest.mark.parametrize(
         ("key", "value"), [("ArrowRight", "yes"), ("ArrowLeft", "no"), ("ArrowUp", "super"), ("s", "skip")]
     )
-    def test_a_key_records_its_vote(self, page: Page, app: LiveApp, key: str, value: str) -> None:
-        begin_voting(page, app)
+    def test_a_key_records_its_vote(self, page: Page, short_app: LiveApp, key: str, value: str) -> None:
+        begin_voting(page, short_app)
         title = current_title(page)
 
         page.keyboard.press(key)
 
         next_card_after(page, title)
-        assert app.recorded_votes() == {title: value}
+        assert short_app.recorded_votes() == {title: value}
 
     def test_u_and_s_work_with_caps_lock_on(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
@@ -280,8 +315,11 @@ class TestKeys:
 
         assert sent == 1
 
-    def test_up_votes_and_does_not_scroll_when_no_description_is_open(self, page: Page, app: LiveApp) -> None:
-        begin_voting(page, app)
+    def test_up_votes_and_does_not_scroll_when_the_whole_card_fits_with_its_description_showing(
+        self, page: Page, short_app: LiveApp
+    ) -> None:
+        begin_voting(page, short_app)
+        expect(page.locator("#card-description")).to_be_visible()
         page.evaluate(
             "() => { window.prevented = null;"
             " window.addEventListener('keydown', event => { window.prevented = event.defaultPrevented; }); }"
@@ -292,24 +330,73 @@ class TestKeys:
 
         next_card_after(page, title)
         assert page.evaluate("window.prevented") is True
+        assert short_app.recorded_votes() == {title: "super"}
+
+    def test_up_votes_on_a_card_whose_long_description_scrolls_inside_it(self, page: Page, app: LiveApp) -> None:
+        begin_voting(page, app)
+        page.locator("#card-description[data-scrolls=true]").wait_for()
+        title = current_title(page)
+
+        page.keyboard.press("ArrowUp")
+
+        next_card_after(page, title)
         assert app.recorded_votes() == {title: "super"}
 
-    def test_up_down_and_space_scroll_when_a_description_is_open(self, page: Page, app: LiveApp) -> None:
+    def test_a_long_description_can_be_reached_with_tab_and_has_a_name(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
-        page.locator("#card").click()
-        page.locator("#card-description").wait_for()
-        page.locator("#card").focus()
+        page.locator("#card-description[data-scrolls=true]").wait_for()
+        page.locator("#card-title button").focus()
 
-        page.keyboard.press("Space")
-        after_space = page.evaluate(SETTLED_SCROLL)
+        page.keyboard.press("Tab")
+
+        expect(page.get_by_role("region", name="Description")).to_be_focused()
+        expect(page.locator("#card-description")).to_be_focused()
+
+    def test_a_short_description_is_not_a_tab_stop(self, page: Page, short_app: LiveApp) -> None:
+        begin_voting(page, short_app)
+
+        expect(page.locator("#card-description")).to_be_visible()
+        expect(page.locator("#card-description")).not_to_have_attribute("tabindex", "0")
+
+    def test_arrow_keys_scroll_a_focused_description_and_do_not_vote(self, page: Page, app: LiveApp) -> None:
+        begin_voting(page, app)
+        page.locator("#card-description[data-scrolls=true]").wait_for()
+        title = current_title(page)
+        page.locator("#card-description").focus()
+
+        page.keyboard.press("ArrowDown")
         page.keyboard.press("ArrowDown")
         after_down = page.evaluate(SETTLED_SCROLL)
         page.keyboard.press("ArrowUp")
         after_up = page.evaluate(SETTLED_SCROLL)
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowLeft")
 
-        assert after_space > 0
-        assert after_down > after_space
+        assert after_down > 0
         assert after_up < after_down
+        assert page.evaluate("window.scrollY") == 0
+        expect(page.locator("#card-title")).to_have_text(title)
+        assert app.recorded_votes() == {}
+
+    def test_up_scrolls_the_page_and_does_not_vote_when_large_text_leaves_no_room_for_the_card(
+        self, page: Page, app: LiveApp
+    ) -> None:
+        page.add_init_script(
+            "document.addEventListener('DOMContentLoaded', () => {"
+            " document.documentElement.style.fontSize = '200%'; });"
+        )
+        begin_voting(page, app)
+        title = current_title(page)
+        page.locator("#card").focus()
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("ArrowDown")
+        page.wait_for_function("window.scrollY > 0")
+        scrolled = page.evaluate(SETTLED_PAGE_SCROLL)
+
+        page.keyboard.press("ArrowUp")
+
+        assert page.evaluate(SETTLED_PAGE_SCROLL) < scrolled
+        expect(page.locator("#card-title")).to_have_text(title)
         assert app.recorded_votes() == {}
 
 
@@ -318,7 +405,7 @@ class TestQuestionCards:
 
     @pytest.fixture
     def question_page(self, page: Page, live_app: Callable[..., LiveApp]) -> tuple[Page, LiveApp]:
-        """Open the deck at the question, which comes after one talk.
+        """Open the deck at the question, which comes before every talk.
 
         Args:
             page: The browser page.
@@ -329,9 +416,7 @@ class TestQuestionCards:
         """
         app = live_app(talks=long_talks(), questions_toml=QUESTION_WITH_DETAIL)
         begin_voting(page, app)
-        page.get_by_role("button", name="I'd go").click()
         page.get_by_text(QUESTION_LABEL, exact=True).wait_for()
-        wait_until_ready(page)
         return page, app
 
     def test_it_is_labeled_and_offers_three_answers(self, question_page: tuple[Page, LiveApp]) -> None:
@@ -362,12 +447,13 @@ class TestQuestionCards:
         assert next_card_after(page, "Is this your first PyTexas?") in TITLES
         assert app.recorded_votes()["Is this your first PyTexas?"] == "yes"
 
-    def test_its_detail_opens_like_a_description(self, question_page: tuple[Page, LiveApp]) -> None:
+    def test_its_detail_shows_and_hides_like_a_description(self, question_page: tuple[Page, LiveApp]) -> None:
         page, _app = question_page
 
-        page.locator("#card").click()
-
+        expect(page.locator("#card-description")).to_be_visible()
         expect(page.locator("#card-description")).to_contain_text("welcome table")
+        page.locator("#card-title button").click()
+        expect(page.locator("#card-description")).to_be_hidden()
 
     def test_super_yes_does_not_use_a_cant_miss_it(self, question_page: tuple[Page, LiveApp]) -> None:
         page, _app = question_page
@@ -386,9 +472,7 @@ class TestQuestionWithoutDetail:
     ) -> None:
         app = live_app(talks=long_talks(), questions_toml=QUESTION)
         begin_voting(page, app)
-        page.get_by_role("button", name="I'd go").click()
         page.get_by_text(QUESTION_LABEL, exact=True).wait_for()
-        wait_until_ready(page)
 
         page.locator("#card").click()
 
@@ -530,7 +614,7 @@ class TestFocusAndAnnouncements:
 
     def test_every_tap_target_is_at_least_44_pixels_square(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
-        page.locator("#card").click()
+        page.locator("#card-description").wait_for()
 
         small = page.evaluate(
             "() => [...document.querySelectorAll('button, a')]"
@@ -545,7 +629,7 @@ class TestFocusAndAnnouncements:
 class TestLayout:
     """The page fits the phone and the buttons stay put."""
 
-    def test_the_vote_buttons_do_not_move_between_cards_or_when_a_description_opens(
+    def test_the_vote_buttons_do_not_move_between_cards_or_when_a_description_closes(
         self, page: Page, app: LiveApp
     ) -> None:
         begin_voting(page, app)
@@ -555,7 +639,8 @@ class TestLayout:
         for position in range(len(TITLES)):
             title = current_title(page)
             tops.add(page.evaluate(top_of_actions))
-            page.locator("#card").click()
+            page.locator("#card-title button").click()
+            expect(page.locator("#card-description")).to_be_hidden()
             tops.add(page.evaluate(top_of_actions))
             page.keyboard.press("ArrowRight")
             if position < len(TITLES) - 1:
@@ -569,12 +654,13 @@ class TestLayout:
         app = live_app(talks=long_talks(), questions_toml=QUESTION)
         top_of_actions = "document.querySelector('#actions').getBoundingClientRect().top"
         begin_voting(page, app)
-        talk_top = page.evaluate(top_of_actions)
+        page.get_by_text(QUESTION_LABEL, exact=True).wait_for()
+        question_top = page.evaluate(top_of_actions)
 
         page.keyboard.press("ArrowRight")
-        page.get_by_text(QUESTION_LABEL, exact=True).wait_for()
+        page.get_by_text(PROMPT).wait_for()
 
-        assert page.evaluate(top_of_actions) == talk_top
+        assert page.evaluate(top_of_actions) == question_top
 
     def test_the_longest_title_is_set_in_large_type(self, page: Page, live_app: Callable[..., LiveApp]) -> None:
         title = (
@@ -602,11 +688,13 @@ class TestLayout:
         assert overflow() <= 0
         page.get_by_role("button", name="Start").click()
         wait_until_ready(page)
-        assert overflow() <= 0
-        page.locator("#card").click()
-        assert overflow() <= 0
-        page.get_by_role("button", name="I'd go").click()
         page.get_by_text(QUESTION_LABEL, exact=True).wait_for()
+        assert overflow() <= 0
+        page.get_by_role("button", name="Yes", exact=True).click()
+        page.locator("#card-description").wait_for()
+        assert overflow() <= 0
+        page.locator("#card-title button").click()
+        expect(page.locator("#card-description")).to_be_hidden()
         assert overflow() <= 0
         page.goto(f"{app.url}/review")
         assert overflow() <= 0
@@ -630,10 +718,11 @@ class TestTextSize:
         )
         begin_voting(page, app)
 
-        talk = page.evaluate(MEASURE_BUTTONS)
-        page.keyboard.press("ArrowRight")
         page.get_by_text(QUESTION_LABEL, exact=True).wait_for()
         question = page.evaluate(MEASURE_BUTTONS)
+        page.keyboard.press("ArrowRight")
+        page.get_by_text(PROMPT).wait_for()
+        talk = page.evaluate(MEASURE_BUTTONS)
 
         for measured in (talk, question):
             assert measured["clipped"] == []

@@ -10,7 +10,7 @@ from playwright.sync_api import expect
 
 from tests.browser.pages import (
     COUNT_REQUESTS,
-    QUESTION_AFTER_TWO,
+    QUESTION,
     begin_voting,
     begin_voting_on_clock,
     current_title,
@@ -432,7 +432,7 @@ class TestStoppingPoint:
 
     @pytest.fixture
     def stop_app(self, live_app: Callable[..., LiveApp]) -> LiveApp:
-        """Start the app with a stopping point after every two talks and a question due at the same time.
+        """Start the app with a question, which comes first, and a stopping point after every two talks.
 
         Args:
             live_app: The app factory.
@@ -440,17 +440,18 @@ class TestStoppingPoint:
         Returns:
             The running app.
         """
-        return live_app(talks=many_talks(6), numbers={"stop_every": 2}, questions_toml=QUESTION_AFTER_TWO)
+        return live_app(talks=many_talks(6), numbers={"stop_every": 2}, questions_toml=QUESTION)
 
     def reach_the_stop(self, page: Page) -> None:
-        """Vote on two talks.
+        """Answer the question, then vote on two talks.
 
         Args:
             page: The browser page on the deck.
         """
-        title = current_title(page)
-        page.keyboard.press("ArrowRight")
-        next_card_after(page, title)
+        for _card in range(2):
+            title = current_title(page)
+            page.keyboard.press("ArrowRight")
+            next_card_after(page, title)
         page.keyboard.press("ArrowRight")
         expect(page.locator("#stop")).to_be_visible()
 
@@ -464,17 +465,24 @@ class TestStoppingPoint:
         expect(page.locator("#stop-title")).to_be_focused()
         expect(page.locator("#card")).to_be_hidden()
 
-    def test_the_stop_comes_before_a_question_that_is_due_and_the_question_after_keep_going(
+    def test_the_question_does_not_count_toward_the_stop_and_keep_going_shows_the_next_talk(
         self, page: Page, stop_app: LiveApp
     ) -> None:
         begin_voting(page, stop_app)
-        self.reach_the_stop(page)
-        expect(page.get_by_text("Question from the organizers", exact=True)).to_be_hidden()
+        expect(page.locator("#card-title")).to_have_text("Is this your first PyTexas?")
+        page.keyboard.press("ArrowRight")
+        first_talk = next_card_after(page, "Is this your first PyTexas?")
+        page.keyboard.press("ArrowRight")
+        second_talk = next_card_after(page, first_talk)
+        expect(page.locator("#stop")).to_be_hidden()
+        expect(page.locator("#progress")).to_have_text("1 talk seen")
 
+        page.keyboard.press("ArrowRight")
+        expect(page.locator("#stop")).to_be_visible()
         page.get_by_role("button", name="Keep going").click()
 
-        expect(page.get_by_text("Question from the organizers", exact=True)).to_be_visible()
-        expect(page.locator("#card-title")).to_have_text("Is this your first PyTexas?")
+        expect(page.get_by_text("Would you go to this talk?")).to_be_visible()
+        assert current_title(page) not in {first_talk, second_talk, "Is this your first PyTexas?"}
 
     def test_i_am_done_shows_a_goodbye_and_coming_back_resumes_at_the_next_card(
         self, page: Page, stop_app: LiveApp
@@ -492,12 +500,13 @@ class TestStoppingPoint:
         page.evaluate(COUNT_REQUESTS)
         page.keyboard.press("ArrowRight")
         assert page.evaluate("window.sent") == 0
-        assert len(stop_app.recorded_votes()) == 2
+        assert len(stop_app.recorded_votes()) == 3
 
         page.reload()
 
         expect(page.locator("#goodbye")).to_be_hidden()
-        expect(page.locator("#card-title")).to_have_text("Is this your first PyTexas?")
+        expect(page.get_by_text("Would you go to this talk?")).to_be_visible()
+        assert current_title(page) not in stop_app.recorded_votes()
 
     def test_an_unanswered_stop_comes_back_as_the_next_card_after_a_reload(self, page: Page, stop_app: LiveApp) -> None:
         begin_voting(page, stop_app)

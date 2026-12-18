@@ -102,10 +102,10 @@ class TestUndoLastVote:
         ordered_voter: Callable[..., Awaitable[Voter]],
         send_vote: Callable[..., Awaitable[DeckState]],
     ) -> None:
-        """The question is the current card again, ahead of the next talk."""
-        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?", after=1)])
-        voter = await ordered_voter(session, content)
-        await send_vote(session, content, voter, "T-001")
+        """A question added after the first talk is the current card again, ahead of the next talk."""
+        voter = await ordered_voter(session, make_content())
+        await send_vote(session, make_content(), voter, "T-001")
+        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?")])
         await send_vote(session, content, voter, "q1")
 
         state = await undo(session, content, make_lookup, voter)
@@ -113,6 +113,31 @@ class TestUndoLastVote:
         assert state.card is not None
         assert state.card.card_id == "q1"
         assert voter.position == 1
+
+    async def test_undo_goes_back_through_the_first_talk_to_the_question_before_it(
+        self,
+        session: AsyncSession,
+        make_content: Callable[..., Content],
+        make_lookup: Callable[..., CardLookup],
+        ordered_voter: Callable[..., Awaitable[Voter]],
+        send_vote: Callable[..., Awaitable[DeckState]],
+    ) -> None:
+        """Questions come first, so the first undo brings back the talk and the second brings back the question."""
+        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?")])
+        voter = await ordered_voter(session, content)
+        await send_vote(session, content, voter, "q1")
+        await send_vote(session, content, voter, "T-001")
+
+        talk_back = await undo(session, content, make_lookup, voter)
+        question_back = await undo(session, content, make_lookup, voter)
+
+        assert talk_back.card is not None
+        assert talk_back.card.card_id == "T-001"
+        assert talk_back.can_undo
+        assert question_back.card is not None
+        assert question_back.card.card_id == "q1"
+        assert not question_back.can_undo
+        assert voter.position == 0
 
     async def test_undo_can_be_repeated_back_to_the_first_card_and_then_changes_nothing(
         self,

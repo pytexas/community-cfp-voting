@@ -92,10 +92,10 @@ The owner's answers are in `.ai-sessions/decisions.md`, cited here by ID.
 
 - Planned (Voting App): The start page explains the swipes and has a Start button, which creates the voter and shows the first card.
 - Planned (Voting App): A returning voter skips the start page and resumes at their saved position [D-0005].
-- Planned (Voting App): A talk card asks "Would you go to this talk?" and shows only the title until the voter expands it to read the description [D-0024].
+- Planned (Voting App): A talk card asks "Would you go to this talk?" and shows the title with the description open below it, which the voter can hide and show again [D-0024].
 - Planned (Voting App): Right is "I'd go", left is "Not for me", and up is "Can't miss it", by swipe, button, or arrow key [D-0024].
 - Planned (Voting App): While dragging, the card tilts and shows the label it will record.
-- Planned (Voting App): Swiping up does nothing while a description is expanded, so scrolling never casts a vote.
+- Planned (Voting App): A long description scrolls inside the card, so a swipe up that starts on text with more to read scrolls it and never votes, a swipe up from anywhere else on the card votes "Can't miss it", and the page itself scrolls, with up no longer voting, only when the card cannot fit on screen.
 - Planned (Voting App): Skip records a skip and moves on; it has a button and the S key, and no swipe [D-0039].
 - Planned (Voting App): Undo removes the most recent vote or skip and brings that card back; it can be repeated, and has a button and the U key [D-0039].
 - Planned (Voting App): Each voter has 5 "Can't miss it" votes for talks, set by `super_votes`, and the button always shows how many are left [D-0025].
@@ -131,9 +131,9 @@ The owner's answers are in `.ai-sessions/decisions.md`, cited here by ID.
 - Planned (Voting App): They are answered Yes, No, or Super yes, with the same swipes, buttons, and keys as talks [D-0011].
 - Planned (Voting App): A question is required: it has no Skip, the server refuses a skip on one, and the next card waits for an answer [D-0040].
 - Planned (Voting App): They come from `config.toml`, with no limit on how many [D-0011].
-- Planned (Voting App): A question appears once the voter has passed the number of talks in its `after` value, in file order when several are due [D-0039].
-- Planned (Voting App): A question added during voting appears on the next visit of any voter already past its `after` value.
-- Planned (Voting App): A question whose `after` is larger than the number of talks appears at the end of the deck.
+- Planned (Voting App): Questions always come first: a voter answers every unanswered question, in file order, before the next talk [D-0039].
+- Planned (Voting App): A question added during voting is the next card on any voter's next request, even for a voter who had finished the deck.
+- Planned (Voting App): A `config.toml` that still gives a question an `after` value is refused at start, and the error names the key.
 - Planned (Voting App): Super yes on a question does not use up a "Can't miss it".
 - Planned (Voting App): Questions do not count toward stopping points.
 
@@ -204,7 +204,7 @@ The owner's answers are in `.ai-sessions/decisions.md`, cited here by ID.
 ### Configuration
 
 - Planned (Voting App): `config.toml` holds `opens_at`, `closes_at`, `super_votes`, `stop_every`, `voters_per_ip`, the rate limits, `delete_ip_hashes_after_days`, and the `[[questions]]` list.
-- Planned (Voting App): Each question has `id`, `text`, `after`, and an optional `detail` shown when its card is expanded.
+- Planned (Voting App): Each question has `id`, `text`, and an optional `detail` shown on its card.
 - Planned (Voting App): `talks.json` is a list of objects with `code`, `title`, `description`, and an optional `withdrawn`.
 - Planned (Voting App): Any other field in `talks.json` stops the app from starting, so speaker details cannot be loaded by accident.
 - Planned (Voting App): The app also refuses to start on a duplicate ID, a time without a UTC offset, or a `closes_at` before `opens_at`, and names the problem.

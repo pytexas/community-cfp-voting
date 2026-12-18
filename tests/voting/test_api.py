@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from cfp_voting.voting.service import DeckState
     from tests.conftest import Clock
 
-QUESTION_TOML = '\n[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\nafter = 0\n'
+QUESTION_TOML = '\n[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\n'
 
 
 def started(make_client: Callable[..., TestClient], **options: object) -> TestClient:

@@ -66,7 +66,7 @@ async def render_dashboard(
         "results": results,
         "talks": sort_talks(results.talks, view.sort, view.direction),
         "headers": column_headers(view.sort, view.direction, view.include_flagged),
-        "flag_url": dashboard_url(view.sort, view.direction, not view.include_flagged),
+        "view": view,
         "report_url": f"/dashboard/report.pdf?include_flagged={'true' if view.include_flagged else 'false'}",
         "flag_labels": FLAG_LABELS,
         "explanation": RANKING_EXPLANATION,

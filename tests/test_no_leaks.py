@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from tests.conftest import Clock
 
 RESULT_WORDS = ("ranking", "leaderboard", "tally", "standings")
-QUESTION = '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\nafter = 1\n'
+QUESTION = '[[questions]]\nid = "first-timer"\ntext = "Is this your first PyTexas?"\n'
 
 
 # How many other voters answered each card. The numbers are far from anything a page shows on its

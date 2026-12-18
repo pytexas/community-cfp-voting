@@ -36,7 +36,7 @@ def describe_errors(error: ValidationError, prefix: str) -> str:
     """
     lines: list[str] = []
     for problem in error.errors(include_input=False, include_url=False):
-        # List positions count from 1, as a person reads them: ("questions", 0, "after") is "questions, entry 1, after".
+        # List positions count from 1, as a person reads them: ("questions", 0, "text") is "questions, entry 1, text".
         location = ", ".join(f"entry {part + 1}" if isinstance(part, int) else part for part in problem["loc"])
         field_label = f"{prefix}, {location}" if location else prefix
         match problem["type"]:

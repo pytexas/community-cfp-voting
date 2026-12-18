@@ -8,7 +8,6 @@ from playwright.sync_api import expect
 
 from tests.browser.pages import (
     APPLY_ROOT_SIZE,
-    LONG_DESCRIPTION,
     QUESTION,
     SET_ROOT_SIZE,
     Hand,
@@ -16,6 +15,7 @@ from tests.browser.pages import (
     begin_voting_on_clock,
     current_title,
     long_talks,
+    many_talks,
     next_card_after,
     prompt_point,
     wait_until_ready,
@@ -30,13 +30,29 @@ if TYPE_CHECKING:
 
 Pointer = Literal["mouse", "touch"]
 CARD_TRANSFORM = "getComputedStyle(document.querySelector('#card')).transform"
-EXPAND = "document.querySelector('#card-title button').click()"
+HIDE = "document.querySelector('#card-title button').click()"
+TOUCH_ACTION = "getComputedStyle(document.querySelector('#card')).touchAction"
+TEXT_TOUCH_ACTION = "getComputedStyle(document.querySelector('#card-description')).touchAction"
+TEXT_SCROLL = "document.querySelector('#card-description').scrollTop"
 DIRECTIONS = {"right": (150, 0, "yes"), "left": (-150, 0, "no"), "up": (0, -150, "super")}
 
 
 @pytest.fixture
 def app(live_app: Callable[..., LiveApp]) -> LiveApp:
-    """Start the app on four long talks.
+    """Start the app on talks with one-line descriptions, so every card fits on the screen with its description showing.
+
+    Args:
+        live_app: The app factory.
+
+    Returns:
+        The running app.
+    """
+    return live_app(talks=many_talks())
+
+
+@pytest.fixture
+def tall_app(live_app: Callable[..., LiveApp]) -> LiveApp:
+    """Start the app on four talks whose descriptions are too long for the screen, so every card has to scroll.
 
     Args:
         live_app: The app factory.
@@ -59,6 +75,21 @@ def card_width(page: Page) -> float:
     box = page.locator("#card").bounding_box()
     assert box is not None
     return box["width"]
+
+
+def middle_of(page: Page, selector: str) -> tuple[float, float]:
+    """Find the middle of the part of an element that is on screen.
+
+    Args:
+        page: The browser page on the deck.
+        selector: The element to find.
+
+    Returns:
+        The horizontal and vertical position of its middle.
+    """
+    box = page.locator(selector).bounding_box()
+    assert box is not None
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
 
 def assert_card_is_back(page: Page, app: LiveApp, title: str) -> None:
@@ -173,9 +204,7 @@ class TestQuestionSwipes:
     ) -> None:
         app = live_app(talks=long_talks(), questions_toml=QUESTION)
         begin_voting(page, app)
-        page.get_by_role("button", name="I'd go").click()
         page.get_by_text("Question from the organizers", exact=True).wait_for()
-        wait_until_ready(page)
         dx, dy, value = DIRECTIONS[direction]
 
         Hand(page, "touch").swipe(dx, dy)
@@ -189,9 +218,7 @@ class TestQuestionSwipes:
     ) -> None:
         app = live_app(talks=long_talks(), questions_toml=QUESTION)
         begin_voting(page, app)
-        page.get_by_role("button", name="I'd go").click()
         page.get_by_text("Question from the organizers", exact=True).wait_for()
-        wait_until_ready(page)
         dx, dy, _value = DIRECTIONS[direction]
 
         Hand(page, "touch").swipe(dx, dy, release=False)
@@ -269,51 +296,66 @@ class TestDragLabel:
         expect(page.locator("#announce")).to_have_text(new_title)
 
 
-class TestExpandedCard:
-    """With a description open, up scrolls, and left and right still vote."""
+class TestLongDescription:
+    """A long description scrolls inside the card. Up on the text scrolls it, and every other swipe still votes."""
 
-    def test_an_upward_drag_scrolls_and_records_nothing(self, page: Page, app: LiveApp) -> None:
-        begin_voting(page, app)
-        page.evaluate(EXPAND)
-        page.locator("#card-description").wait_for()
+    def test_an_upward_drag_on_the_text_scrolls_it_and_records_nothing(self, page: Page, tall_app: LiveApp) -> None:
+        begin_voting(page, tall_app)
+        page.locator("#card-description[data-scrolls=true]").wait_for()
         title = current_title(page)
 
-        Hand(page, "touch").swipe(0, -300, start=(195, 600))
+        Hand(page, "touch").swipe(0, -200, start=middle_of(page, "#card-description"))
 
-        page.wait_for_function("window.scrollY > 100")
+        page.wait_for_function(f"{TEXT_SCROLL} > 100")
+        assert page.evaluate("window.scrollY") == 0
+        expect(page.locator("#drag-label")).to_be_hidden()
         expect(page.locator("#card-title")).to_have_text(title)
-        assert app.recorded_votes() == {}
+        assert tall_app.recorded_votes() == {}
+
+    def test_a_swipe_up_from_the_title_of_the_same_card_votes(self, page: Page, tall_app: LiveApp) -> None:
+        begin_voting(page, tall_app)
+        page.locator("#card-description[data-scrolls=true]").wait_for()
+        title = current_title(page)
+
+        Hand(page, "touch").swipe(0, -110, start=middle_of(page, "#card-title"))
+
+        next_card_after(page, title)
+        assert tall_app.recorded_votes() == {title: "super"}
 
     @pytest.mark.parametrize(("direction", "value"), [("right", "yes"), ("left", "no")])
-    def test_left_and_right_still_vote(self, page: Page, app: LiveApp, direction: str, value: str) -> None:
-        begin_voting(page, app)
-        page.evaluate(EXPAND)
-        page.locator("#card-description").wait_for()
+    def test_left_and_right_swipes_that_start_on_the_text_still_vote(
+        self, page: Page, tall_app: LiveApp, direction: str, value: str
+    ) -> None:
+        begin_voting(page, tall_app)
+        page.locator("#card-description[data-scrolls=true]").wait_for()
         title = current_title(page)
         dx, dy, _value = DIRECTIONS[direction]
 
-        Hand(page, "touch").swipe(dx, dy)
+        Hand(page, "touch").swipe(dx, dy, start=middle_of(page, "#card-description"))
 
         next_card_after(page, title)
-        assert app.recorded_votes() == {title: value}
+        assert tall_app.recorded_votes() == {title: value}
 
-    def test_a_mouse_drag_up_does_not_vote_either(self, page: Page, app: LiveApp) -> None:
+    def test_the_mouse_wheel_scrolls_the_text_and_records_nothing(
+        self, page: Page, live_app: Callable[..., LiveApp]
+    ) -> None:
+        app = live_app(talks=long_talks())
+        page.set_viewport_size({"width": 1280, "height": 800})
         begin_voting(page, app)
-        page.evaluate(EXPAND)
-        page.locator("#card-description").wait_for()
-        title = current_title(page)
+        page.locator("#card-description[data-scrolls=true]").wait_for()
 
-        Hand(page, "mouse").swipe(0, -150, start=prompt_point(page))
+        page.mouse.move(*middle_of(page, "#card-description"))
+        page.mouse.wheel(0, 300)
 
-        expect(page.locator("#drag-label")).to_be_hidden()
+        page.wait_for_function(f"{TEXT_SCROLL} > 100")
+        assert page.evaluate("window.scrollY") == 0
         assert app.recorded_votes() == {}
-        expect(page.locator("#card-title")).to_have_text(title)
 
     def test_a_mouse_drag_across_the_description_selects_text_and_records_nothing(
-        self, page: Page, app: LiveApp
+        self, page: Page, tall_app: LiveApp
     ) -> None:
+        app = tall_app
         begin_voting(page, app)
-        page.evaluate(EXPAND)
         page.locator("#card-description").wait_for()
         box = page.locator("#card-description p").first.bounding_box()
         assert box is not None
@@ -324,11 +366,64 @@ class TestExpandedCard:
         assert app.recorded_votes() == {}
         expect(page.locator("#card-description")).to_be_visible()
 
+    def test_a_fade_marks_more_text_below_and_goes_away_at_the_end(self, page: Page, tall_app: LiveApp) -> None:
+        begin_voting(page, tall_app)
+        text = page.locator("#card-description")
+        expect(text).to_have_attribute("data-more", "true")
+        assert text.evaluate("element => getComputedStyle(element).maskImage") != "none"
+
+        text.evaluate("element => { element.scrollTop = element.scrollHeight; }")
+
+        expect(text).not_to_have_attribute("data-more", "true")
+        assert text.evaluate("element => getComputedStyle(element).maskImage") == "none"
+
+    def test_a_new_card_starts_with_its_text_at_the_top(self, page: Page, tall_app: LiveApp) -> None:
+        begin_voting(page, tall_app)
+        title = current_title(page)
+        page.locator("#card-description").evaluate("element => { element.scrollTop = element.scrollHeight; }")
+
+        page.get_by_role("button", name="Not for me").click()
+        next_card_after(page, title)
+
+        assert page.evaluate(TEXT_SCROLL) == 0
+        expect(page.locator("#card-description")).to_have_attribute("data-more", "true")
+
+    def test_hiding_the_description_leaves_a_card_whose_next_upward_drag_votes(
+        self, page: Page, tall_app: LiveApp
+    ) -> None:
+        app = tall_app
+        begin_voting(page, app)
+        page.locator("#card-description").wait_for()
+        title = current_title(page)
+
+        page.evaluate(HIDE)
+        Hand(page, "touch").swipe(0, -150)
+
+        next_card_after(page, title)
+        assert app.recorded_votes() == {title: "super"}
+
+    def test_showing_the_description_again_makes_the_next_upward_drag_on_it_scroll_and_record_nothing(
+        self, page: Page, tall_app: LiveApp
+    ) -> None:
+        app = tall_app
+        begin_voting(page, app)
+        title = current_title(page)
+        page.evaluate(HIDE)
+        expect(page.locator("#card-description")).to_be_hidden()
+
+        page.evaluate(HIDE)
+        page.locator("#card-description").wait_for()
+        Hand(page, "touch").swipe(0, -200, start=middle_of(page, "#card-description"))
+
+        page.wait_for_function(f"{TEXT_SCROLL} > 100")
+        expect(page.locator("#card-title")).to_have_text(title)
+        assert app.recorded_votes() == {}
+
 
 class TestTapsAndDrags:
     """A drag is not a tap, and a tap with a little wobble is still a tap."""
 
-    def test_a_tap_with_a_few_pixels_of_wobble_opens_the_description(self, page: Page, app: LiveApp) -> None:
+    def test_a_tap_with_a_few_pixels_of_wobble_hides_the_description(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
         point_x, point_y = prompt_point(page)
 
@@ -337,29 +432,28 @@ class TestTapsAndDrags:
         page.mouse.move(point_x + 4, point_y + 3)
         page.mouse.up()
 
-        expect(page.locator("#card-description")).to_be_visible()
+        expect(page.locator("#card-description")).to_be_hidden()
 
-    def test_a_short_drag_does_not_open_the_description(self, page: Page, app: LiveApp) -> None:
+    def test_a_short_drag_does_not_hide_the_description(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
         title = current_title(page)
 
         Hand(page, "mouse").swipe(50, 0)
 
-        expect(page.locator("#card-description")).to_be_hidden()
+        expect(page.locator("#card-description")).to_be_visible()
         assert_card_is_back(page, app, title)
 
-    def test_a_tap_after_a_drag_still_opens_it(self, page: Page, app: LiveApp) -> None:
+    def test_a_tap_after_a_drag_still_hides_it(self, page: Page, app: LiveApp) -> None:
         begin_voting(page, app)
         Hand(page, "mouse").swipe(50, 0)
 
         page.locator("#card").click(position={"x": 100, "y": 20})
 
-        expect(page.locator("#card-description")).to_be_visible()
+        expect(page.locator("#card-description")).to_be_hidden()
 
-    def test_a_tap_on_a_link_with_wobble_still_follows_it(self, page: Page, app: LiveApp) -> None:
+    def test_a_tap_on_a_link_with_wobble_still_follows_it(self, page: Page, tall_app: LiveApp) -> None:
         page.context.route("https://docs.astral.sh/**", lambda route: route.fulfill(body="the docs"))
-        begin_voting(page, app)
-        page.evaluate(EXPAND)
+        begin_voting(page, tall_app)
         link = page.get_by_role("link", name="the uv docs")
         link.scroll_into_view_if_needed()
         box = link.bounding_box()
@@ -374,7 +468,8 @@ class TestTapsAndDrags:
 
         opened.value.wait_for_url(re.compile(r"https://docs\.astral\.sh/"))
 
-    def test_a_swipe_that_starts_on_a_link_votes_and_does_not_follow_it(self, page: Page, app: LiveApp) -> None:
+    def test_a_swipe_that_starts_on_a_link_votes_and_does_not_follow_it(self, page: Page, tall_app: LiveApp) -> None:
+        app = tall_app
         followed: list[str] = []
 
         def refuse(route: Route) -> None:
@@ -384,7 +479,6 @@ class TestTapsAndDrags:
         page.context.route("https://docs.astral.sh/**", refuse)
         begin_voting(page, app)
         title = current_title(page)
-        page.evaluate(EXPAND)
         link = page.get_by_role("link", name="the uv docs")
         link.scroll_into_view_if_needed()
         box = link.bounding_box()
@@ -537,22 +631,23 @@ class TestLeavingCard:
 
 
 class TestTouchScrolling:
-    """A closed card that does not fit the screen scrolls, and Up by swipe is off."""
+    """Long text scrolls inside the card. A card with no room on the screen scrolls the page, with Up by swipe off."""
 
     def test_a_card_that_fits_blocks_scrolling_and_a_card_that_does_not_fit_allows_it(
         self, page: Page, live_app: Callable[..., LiveApp]
     ) -> None:
         title = "Building a Calm Background Job System in Python That Survives Restarts, Retries, and Deploys"
-        app = live_app(talks=[{"code": "ZQ-001", "title": title, "description": LONG_DESCRIPTION}])
+        app = live_app(talks=[{"code": "ZQ-001", "title": title, "description": "A short description."}])
         page.add_init_script(APPLY_ROOT_SIZE)
         begin_voting(page, app)
-        assert page.evaluate("getComputedStyle(document.querySelector('#card')).touchAction") == "none"
+        expect(page.locator("#card-description")).to_be_visible()
+        assert page.evaluate(TOUCH_ACTION) == "none"
 
         page.set_viewport_size({"width": 320, "height": 568})
         page.evaluate(SET_ROOT_SIZE, 200)
         page.reload()
         wait_until_ready(page)
-        assert page.evaluate("getComputedStyle(document.querySelector('#card')).touchAction") == "pan-y"
+        assert page.evaluate(TOUCH_ACTION) == "pan-y"
 
         Hand(page, "touch").swipe(0, -250, start=(160, 400))
         page.wait_for_function("window.scrollY > 50")
@@ -569,12 +664,26 @@ class TestTouchScrolling:
         expect(page.locator("#finished")).to_be_visible()
         assert app.recorded_votes() == {title: "yes"}
 
-    def test_an_open_description_allows_vertical_scrolling(self, page: Page, app: LiveApp) -> None:
-        begin_voting(page, app)
-        page.evaluate(EXPAND)
-        page.locator("#card-description").wait_for()
+    def test_only_a_description_with_more_text_than_fits_takes_vertical_touches(
+        self, page: Page, tall_app: LiveApp
+    ) -> None:
+        begin_voting(page, tall_app)
+        page.locator("#card-description[data-scrolls=true]").wait_for()
 
-        assert page.evaluate("getComputedStyle(document.querySelector('#card')).touchAction") == "pan-y"
+        assert page.evaluate(TOUCH_ACTION) == "none"
+        assert page.evaluate(TEXT_TOUCH_ACTION) == "pan-y"
+
+    def test_a_swipe_up_that_starts_on_a_short_description_votes(self, page: Page, app: LiveApp) -> None:
+        begin_voting(page, app)
+        expect(page.locator("#card-description")).to_be_visible()
+        assert page.evaluate(TOUCH_ACTION) == "none"
+        assert page.evaluate(TEXT_TOUCH_ACTION) != "pan-y"
+        title = current_title(page)
+
+        Hand(page, "touch").swipe(0, -150, start=middle_of(page, "#card-description"))
+
+        next_card_after(page, title)
+        assert app.recorded_votes() == {title: "super"}
 
 
 class TestReducedMotion:

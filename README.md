@@ -195,8 +195,12 @@ Each `[[questions]]` table is a community question with these keys:
 |---|---|---|
 | `id` | yes | A unique identifier of letters, digits, hyphens, and underscores, such as `first-timer`. Any other character, a slash or a space for example, stops the app from starting, because the id is part of a web address |
 | `text` | yes | The question |
-| `after` | yes | The number of talks a voter must pass before the question appears |
-| `detail` | no | Markdown shown when the card is expanded |
+| `detail` | no | Markdown shown under the question, which the voter can hide |
+
+Every voter answers the questions first, in the order they are listed in the file, before the first talk.
+A question added during voting is the next card for every voter, including one who had finished the deck.
+No key sets when a question appears.
+A file from an older version with an `after` key stops the app from starting, and the error names the key, as in `questions, entry 1, after: unknown field; remove it`.
 
 ### talks.json
 
@@ -206,7 +210,7 @@ A JSON list of talk objects with these keys:
 |---|---|---|
 | `code` | yes | A unique identifier, shown only to organizers |
 | `title` | yes | The title on the card |
-| `description` | yes | Markdown shown when the card is expanded. Raw HTML is escaped and images are not shown |
+| `description` | yes | Markdown shown on the card under the title, which the voter can hide. Raw HTML is escaped and images are not shown |
 | `withdrawn` | no | `true` takes the talk out of the voting. Defaults to `false` |
 
 Any other key, a `speakers` field for example, stops the app from starting.
@@ -291,12 +295,13 @@ Dependabot opens a weekly pull request for the Python packages and the workflow 
 2. Check that the app sees real visitor addresses.
    Do this before anyone has the link, because it opens voting.
    In `data/config.toml`, set `voters_per_ip = 1` and `opens_at` to a time in the past, then run `just push-data` and restart the service.
-   From two networks, such as home Wi-Fi and phone data, open the site, press Start, answer the first card if it is a question, and Skip the first talk.
-   A skip leaves every talk's results alone, but an answer to a question counts in that question's results.
+   From two networks, such as home Wi-Fi and phone data, open the site, press Start, answer the questions, and Skip the first talk.
+   The questions always come first and cannot be skipped.
+   A skip leaves every talk's results alone, but those answers count in the question results.
    Open `/dashboard`.
    `Voters` should read 2 and `Shared address` should read 0.
    If `Voters` reads 1 and `Shared address` reads 1, both visitors reached the app as the proxy's address, so fix `TRUSTED_PROXIES` and the proxy and run the check again.
 3. Put the real `opens_at`, `closes_at`, and `voters_per_ip` (10 unless you chose another number) back in `data/config.toml`, run `just push-data`, and restart the service.
    Until `opens_at` the app answers Start and votes with 403.
-4. The two test voters stay in the database with a skip each (and a question answer when a question comes first) and count as two voters in the totals, because the app has no way to remove a voter.
+4. The two test voters stay in the database with a skip each (and an answer to every question) and count as two voters in the totals, because the app has no way to remove a voter.
 5. Run `just backup` once, and open the saved file to confirm it holds the votes table.

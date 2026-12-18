@@ -33,11 +33,11 @@ class TestListVotes:
         send_vote: Callable[..., Awaitable[DeckState]],
     ) -> None:
         """A vote changed later keeps its place in the list, because the order is by first vote, not update time."""
-        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?", after=1)])
+        content = make_content(questions=[Question(id="q1", text="Stay for the keynote?")])
         voter = await ordered_voter(session, content)
-        await send_vote(session, content, voter, "T-001", VoteValue.YES)
-        clock.advance(timedelta(minutes=1))
         await send_vote(session, content, voter, "q1", VoteValue.SUPER)
+        clock.advance(timedelta(minutes=1))
+        await send_vote(session, content, voter, "T-001", VoteValue.YES)
         clock.advance(timedelta(minutes=1))
         await send_vote(session, content, voter, "T-002", VoteValue.SKIP)
         clock.advance(timedelta(minutes=1))
@@ -46,11 +46,11 @@ class TestListVotes:
         items = await list_votes(session, content, make_lookup(content), voter)
 
         assert [(item.card.card_id, item.value) for item in items] == [
-            ("T-001", VoteValue.NO),
             ("q1", VoteValue.SUPER),
+            ("T-001", VoteValue.NO),
             ("T-002", VoteValue.SKIP),
         ]
-        assert items[0].card.title == "Invented Talk 1"
+        assert items[1].card.title == "Invented Talk 1"
 
     @pytest.mark.parametrize("value", list(VoteValue))
     async def test_filtering_by_a_value_returns_only_that_value(

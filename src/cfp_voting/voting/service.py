@@ -170,18 +170,17 @@ async def deck_state(
     A voter has "passed" the active talks they have voted on or skipped. Votes on withdrawn
     talks, on talks no longer in talks.json, and on questions do not count.
 
-    The next card is chosen by three checks, in this order:
+    The next card is chosen by two checks, in this order:
 
-    1. A due question: the first unanswered question, in file order, whose `after` is at most
-       the number passed.
+    1. A question: the first unanswered question, in file order. Questions always come before
+       talks, so a new voter answers every question first, and a question added during voting
+       is the next card on any voter's next request.
     2. The next talk: the first active talk in the voter's order at or after their position
        that they have not voted on. Withdrawn talks, codes missing from talks.json, and talks
        already voted on are stepped over, and the saved position never changes. A voted talk
        is ahead of the position when it was withdrawn, undone past, and then returned.
-    3. A leftover question: the first unanswered question, which is one whose `after` is
-       larger than the number of talks.
 
-    With none of the three, the deck is finished. The page and the API both read this one function.
+    With neither, the deck is finished. The page and the API both read this one function.
 
     Args:
         session: The database session.
@@ -206,20 +205,17 @@ async def deck_state(
     }
     passed = len(talk_votes)
 
-    # Check in order: a due question, then the next talk, then a leftover question.
-    unanswered = [question for question in content.config.questions if question.id not in answered_ids]
-    due_question = next((question for question in unanswered if question.after <= passed), None)
+    # Check in order: an unanswered question, then the next talk.
+    next_question = next((question for question in content.config.questions if question.id not in answered_ids), None)
     voted_codes = {vote.card_id for vote in talk_votes}
     next_code = next(
         (code for code in voter.card_order[voter.position :] if code in active_codes and code not in voted_codes), None
     )
     card: Card | None
-    if due_question is not None:
-        card = lookup.questions[due_question.id]
+    if next_question is not None:
+        card = lookup.questions[next_question.id]
     elif next_code is not None:
         card = lookup.talks[next_code]
-    elif unanswered:
-        card = lookup.questions[unanswered[0].id]
     else:
         card = None
 

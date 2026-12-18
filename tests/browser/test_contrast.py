@@ -7,7 +7,6 @@ import pytest
 from pydantic import BaseModel, TypeAdapter
 
 from tests.browser.pages import (
-    QUESTION_AFTER_TWO,
     QUESTION_WITH_DETAIL,
     Hand,
     begin_voting,
@@ -160,22 +159,26 @@ class TestContrast:
         page.goto(closed.url)
         assert assert_readable(page, f"closed, {scheme}") > 1
 
-    def test_a_closed_talk_an_open_talk_a_question_and_the_review_page(
+    def test_a_question_an_open_talk_a_closed_talk_and_the_review_page(
         self, page: Page, live_app: Callable[..., LiveApp], scheme: str
     ) -> None:
         app = live_app(talks=long_talks(), questions_toml=QUESTION_WITH_DETAIL)
         begin_voting(page, app)
+        toggle = page.locator("#card-title button")
 
-        closed_count = assert_readable(page, f"closed talk, {scheme}")
-        page.locator("#card").click()
-        page.locator("#card-description").wait_for()
-        assert assert_readable(page, f"open talk, {scheme}") > closed_count + 20
-        page.get_by_role("button", name="I'd go").click()
         page.get_by_text("Question from the organizers", exact=True).wait_for()
-        assert assert_readable(page, f"question, {scheme}") > 8
-        page.locator("#card").click()
         page.locator("#card-description").wait_for()
         assert assert_readable(page, f"open question, {scheme}") > 8
+        toggle.click()
+        page.locator("#card-description").wait_for(state="hidden")
+        assert assert_readable(page, f"question, {scheme}") > 8
+        page.get_by_role("button", name="Yes", exact=True).click()
+        page.get_by_text("Would you go to this talk?").wait_for()
+        page.locator("#card-description").wait_for()
+        open_count = assert_readable(page, f"open talk, {scheme}")
+        toggle.click()
+        page.locator("#card-description").wait_for(state="hidden")
+        assert assert_readable(page, f"closed talk, {scheme}") < open_count - 20
         page.goto(f"{app.url}/review")
         assert assert_readable(page, f"review, {scheme}") > 8
 
@@ -215,7 +218,7 @@ class TestContrastWhileVoting:
     def test_the_label_shown_while_dragging(
         self, page: Page, live_app: Callable[..., LiveApp], scheme: str, dx: int, dy: int, label: str
     ) -> None:
-        app = live_app(talks=long_talks())
+        app = live_app(talks=many_talks())
         begin_voting(page, app)
 
         Hand(page, "touch").swipe(dx, dy, release=False)
@@ -240,7 +243,7 @@ class TestContrastWhileVoting:
     def test_the_stopping_point_the_goodbye_and_the_thank_you(
         self, page: Page, live_app: Callable[..., LiveApp], scheme: str
     ) -> None:
-        app = live_app(talks=many_talks(3), numbers={"stop_every": 2}, questions_toml=QUESTION_AFTER_TWO)
+        app = live_app(talks=many_talks(3), numbers={"stop_every": 2})
         begin_voting(page, app)
         title = current_title(page)
         page.keyboard.press("ArrowRight")

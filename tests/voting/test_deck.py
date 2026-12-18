@@ -134,80 +134,13 @@ class TestNextTalk:
 
 
 class TestQuestions:
-    """When a question is due, and where it goes."""
+    """Questions come before every talk, in file order."""
 
-    async def test_question_appears_after_the_tenth_talk_is_voted_on_or_skipped_and_not_before(
-        self,
-        session: AsyncSession,
-        make_content: Callable[..., Content],
-        make_voter: Callable[..., Awaitable[Voter]],
-        pass_talks: Callable[..., Awaitable[None]],
-    ) -> None:
-        """Skips count as passed, and the question waits for exactly ten."""
-        content = make_content(talk_count=12, questions=[Question(id="q1", text="Ready?", after=10)])
-        voter = await ordered_voter(session, make_voter, content)
-
-        await pass_talks(session, voter, 9)
-        before = await state_of(session, content, voter)
-        await pass_talks(session, voter, 1, VoteValue.SKIP)
-        after = await state_of(session, content, voter)
-
-        assert before.card is not None
-        assert before.card.kind is CardKind.TALK
-        assert before.seen_count == 9
-        assert after.card is not None
-        assert after.card.kind is CardKind.QUESTION
-        assert after.card.card_id == "q1"
-        assert after.seen_count == 10
-
-    async def test_votes_on_withdrawn_talks_and_on_questions_do_not_count_as_passed(
-        self,
-        session: AsyncSession,
-        make_content: Callable[..., Content],
-        make_voter: Callable[..., Awaitable[Voter]],
-        cast_vote: Callable[..., Awaitable[Vote]],
-    ) -> None:
-        """Only votes and skips on active talks move a question closer."""
-        questions = [Question(id="q1", text="First?", after=0), Question(id="q2", text="Second?", after=1)]
-        content = make_content(talk_count=3, withdrawn_positions=(2,), questions=questions)
-        voter = await ordered_voter(session, make_voter, content)
-        await cast_vote(session, voter, CardKind.QUESTION, "q1")
-        await cast_vote(session, voter, CardKind.TALK, "T-003")
-
-        state = await state_of(session, content, voter)
-
-        assert state.card is not None
-        assert state.card.card_id == "T-001"
-        assert state.seen_count == 0
-
-    async def test_two_questions_due_together_appear_in_file_order(
-        self,
-        session: AsyncSession,
-        make_content: Callable[..., Content],
-        make_voter: Callable[..., Awaitable[Voter]],
-        cast_vote: Callable[..., Awaitable[Vote]],
-        pass_talks: Callable[..., Awaitable[None]],
-    ) -> None:
-        """File order decides, not the size of after."""
-        questions = [Question(id="late", text="Late?", after=3), Question(id="early", text="Early?", after=1)]
-        content = make_content(talk_count=6, questions=questions)
-        voter = await ordered_voter(session, make_voter, content)
-        await pass_talks(session, voter, 3)
-
-        first = await state_of(session, content, voter)
-        assert first.card is not None
-        await cast_vote(session, voter, CardKind.QUESTION, first.card.card_id)
-        second = await state_of(session, content, voter)
-
-        assert first.card.card_id == "late"
-        assert second.card is not None
-        assert second.card.card_id == "early"
-
-    async def test_question_with_after_zero_comes_first(
+    async def test_a_new_voter_sees_the_question_before_any_talk(
         self, session: AsyncSession, make_content: Callable[..., Content], make_voter: Callable[..., Awaitable[Voter]]
     ) -> None:
         """A new voter sees the question before any talk."""
-        content = make_content(questions=[Question(id="q1", text="Welcome?", after=0)])
+        content = make_content(questions=[Question(id="q1", text="Welcome?")])
         voter = await ordered_voter(session, make_voter, content)
 
         state = await state_of(session, content, voter)
@@ -216,43 +149,98 @@ class TestQuestions:
         assert state.card.card_id == "q1"
         assert state.card.kind is CardKind.QUESTION
 
-    async def test_question_added_later_appears_next_for_a_voter_already_past_it(
+    async def test_questions_appear_in_file_order_and_the_first_talk_follows_the_last_one(
         self,
         session: AsyncSession,
         make_content: Callable[..., Content],
         make_voter: Callable[..., Awaitable[Voter]],
-        pass_talks: Callable[..., Awaitable[None]],
+        cast_vote: Callable[..., Awaitable[Vote]],
     ) -> None:
-        """A voter who passed 12 talks sees a new after=5 question before their next talk."""
-        content = make_content(talk_count=20, questions=[Question(id="added", text="New?", after=5)])
+        """File order decides, not the ids, and no talk shows until every question has an answer."""
+        questions = [Question(id="zebra", text="First in the file?"), Question(id="apple", text="Second in the file?")]
+        content = make_content(talk_count=6, questions=questions)
         voter = await ordered_voter(session, make_voter, content)
-        await pass_talks(session, voter, 12)
+
+        first = await state_of(session, content, voter)
+        await cast_vote(session, voter, CardKind.QUESTION, "zebra")
+        second = await state_of(session, content, voter)
+        await cast_vote(session, voter, CardKind.QUESTION, "apple")
+        third = await state_of(session, content, voter)
+
+        assert first.card is not None
+        assert first.card.card_id == "zebra"
+        assert second.card is not None
+        assert second.card.card_id == "apple"
+        assert third.card is not None
+        assert third.card.card_id == "T-001"
+
+    async def test_votes_on_withdrawn_talks_and_on_questions_do_not_count_as_passed(
+        self,
+        session: AsyncSession,
+        make_content: Callable[..., Content],
+        make_voter: Callable[..., Awaitable[Voter]],
+        cast_vote: Callable[..., Awaitable[Vote]],
+    ) -> None:
+        """Only votes and skips on active talks are counted as seen."""
+        questions = [Question(id="q1", text="First?"), Question(id="q2", text="Second?")]
+        content = make_content(talk_count=3, withdrawn_positions=(2,), questions=questions)
+        voter = await ordered_voter(session, make_voter, content)
+        await cast_vote(session, voter, CardKind.QUESTION, "q1")
+        await cast_vote(session, voter, CardKind.QUESTION, "q2")
+        await cast_vote(session, voter, CardKind.TALK, "T-003")
 
         state = await state_of(session, content, voter)
 
         assert state.card is not None
-        assert state.card.card_id == "added"
+        assert state.card.card_id == "T-001"
+        assert state.seen_count == 0
 
-    async def test_question_with_after_beyond_the_talk_count_appears_after_the_last_talk(
+    async def test_question_added_during_voting_is_the_next_card_for_a_voter_part_way_through(
+        self,
+        session: AsyncSession,
+        make_content: Callable[..., Content],
+        make_voter: Callable[..., Awaitable[Voter]],
+        cast_vote: Callable[..., Awaitable[Vote]],
+        pass_talks: Callable[..., Awaitable[None]],
+    ) -> None:
+        """A voter who passed 12 talks sees the new question before their next talk, then goes on from talk 13."""
+        content = make_content(talk_count=20)
+        voter = await ordered_voter(session, make_voter, content)
+        await pass_talks(session, voter, 12)
+        with_question = make_content(talk_count=20, questions=[Question(id="added", text="New?")])
+
+        before = await state_of(session, content, voter)
+        added = await state_of(session, with_question, voter)
+        await cast_vote(session, voter, CardKind.QUESTION, "added")
+        answered = await state_of(session, with_question, voter)
+
+        assert before.card is not None
+        assert before.card.card_id == "T-013"
+        assert added.card is not None
+        assert added.card.card_id == "added"
+        assert added.seen_count == 12
+        assert answered.card is not None
+        assert answered.card.card_id == "T-013"
+
+    async def test_question_added_after_the_last_talk_reopens_a_finished_deck(
         self,
         session: AsyncSession,
         make_content: Callable[..., Content],
         make_voter: Callable[..., Awaitable[Voter]],
         pass_talks: Callable[..., Awaitable[None]],
     ) -> None:
-        """A question that can never be due is shown once no talk is left."""
-        content = make_content(talk_count=3, questions=[Question(id="far", text="Far?", after=10)])
+        """A voter who finished every talk is not finished while a new question waits."""
+        content = make_content(talk_count=3)
         voter = await ordered_voter(session, make_voter, content)
+        await pass_talks(session, voter, 3)
+        with_question = make_content(talk_count=3, questions=[Question(id="added", text="New?")])
 
-        await pass_talks(session, voter, 2)
         before = await state_of(session, content, voter)
-        await pass_talks(session, voter, 1)
-        after = await state_of(session, content, voter)
+        after = await state_of(session, with_question, voter)
 
-        assert before.card is not None
-        assert before.card.kind is CardKind.TALK
+        assert before.finished
         assert after.card is not None
-        assert after.card.card_id == "far"
+        assert after.card.card_id == "added"
         assert not after.finished
 
     async def test_deck_with_every_talk_and_question_done_has_no_card(
@@ -263,11 +251,11 @@ class TestQuestions:
         cast_vote: Callable[..., Awaitable[Vote]],
         pass_talks: Callable[..., Awaitable[None]],
     ) -> None:
-        """A voter who answered the leftover question is finished."""
-        content = make_content(talk_count=2, questions=[Question(id="far", text="Far?", after=10)])
+        """A voter who answered the question and passed every talk is finished."""
+        content = make_content(talk_count=2, questions=[Question(id="q1", text="Sure?")])
         voter = await ordered_voter(session, make_voter, content)
+        await cast_vote(session, voter, CardKind.QUESTION, "q1", VoteValue.SUPER)
         await pass_talks(session, voter, 2)
-        await cast_vote(session, voter, CardKind.QUESTION, "far", VoteValue.SUPER)
 
         state = await state_of(session, content, voter)
 
@@ -286,7 +274,7 @@ class TestDeckCounts:
         cast_vote: Callable[..., Awaitable[Vote]],
     ) -> None:
         """Withdrawn talks return their super votes, and questions never use one up."""
-        questions = [Question(id="q1", text="Sure?", after=0)]
+        questions = [Question(id="q1", text="Sure?")]
         content = make_content(talk_count=5, withdrawn_positions=(2,), questions=questions)
         voter = await ordered_voter(session, make_voter, content)
         await cast_vote(session, voter, CardKind.TALK, "T-001", VoteValue.SUPER)
@@ -348,13 +336,15 @@ class TestStoppingPoint:
         session: AsyncSession,
         make_content: Callable[..., Content],
         make_voter: Callable[..., Awaitable[Voter]],
+        cast_vote: Callable[..., Awaitable[Vote]],
         pass_talks: Callable[..., Awaitable[None]],
     ) -> None:
-        """Questions do not count toward stopping points."""
-        questions = [Question(id="q1", text="Sure?", after=5)]
+        """Questions do not count toward stopping points, here one added once the voter had passed 20 talks."""
+        questions = [Question(id="q1", text="Sure?")]
         content = make_content(talk_count=45, questions=questions)
         voter = await ordered_voter(session, make_voter, content)
         await pass_talks(session, voter, 20)
+        await cast_vote(session, voter, CardKind.QUESTION, "q1")
 
         state = await state_of(session, content, voter, CardKind.QUESTION)
 
@@ -415,9 +405,7 @@ class TestPublicCardIds:
 
     def test_every_public_id_maps_back_to_its_card(self, make_content: Callable[..., Content]) -> None:
         """The lookup resolves talks, withdrawn ones included, and questions."""
-        content = make_content(
-            talk_count=30, withdrawn_positions=(4,), questions=[Question(id="q1", text="Sure?", after=0)]
-        )
+        content = make_content(talk_count=30, withdrawn_positions=(4,), questions=[Question(id="q1", text="Sure?")])
         lookup = CardLookup(content, KEY)
 
         assert len(lookup.by_public_id) == 31

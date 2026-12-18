@@ -27,10 +27,15 @@
     <h1 class="text-3xl font-bold">Community Voting Results</h1>
   </header>
 
-  <p class="mb-2">
-    {% if results.include_flagged %}Flagged voters are included.{% else %}Flagged voters are left out.{% endif %}
-    <a href="{{ flag_url }}" class="min-h-11 inline-flex items-center underline text-(--link)">{% if results.include_flagged %}Leave them out{% else %}Include them{% endif %}</a>
-  </p>
+  <form id="flag-form" method="get" action="/dashboard" class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+    <input type="hidden" name="sort" value="{{ view.sort.value }}">
+    <input type="hidden" name="direction" value="{{ view.direction.value }}">
+    <button type="submit" name="include_flagged" value="{{ "false" if results.include_flagged else "true" }}" role="switch" aria-checked="{{ "true" if results.include_flagged else "false" }}" aria-describedby="flag-state" class="switch">
+      <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+      <span>Include flagged voters</span>
+    </button>
+    <p id="flag-state">{% if results.include_flagged %}Flagged voters are included.{% else %}Flagged voters are left out.{% endif %}</p>
+  </form>
   <p class="mb-4"><a href="{{ report_url }}" class="inline-flex min-h-11 min-w-11 items-center rounded-lg bg-orange px-6 py-2 font-bold text-ink">Download PDF Report</a></p>
   <p class="mb-6 text-sm text-(--muted-text)">The results are one data point and do not decide the program.</p>
 
