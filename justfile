@@ -3,6 +3,8 @@
 
 host := "pytexas@infra.pytx.org"
 remote_dir := "/srv/pytexas/community-cfp-voting"
+# The folder on the host that holds the shared compose project this service runs in.
+compose_dir := "/srv/pytexas"
 image := "cfp-voting"
 
 default:
@@ -99,16 +101,21 @@ push-data:
     scp data/anonymized/talks.json {{ host }}:{{ remote_dir }}/data/anonymized/talks.json
     scp data/config.toml {{ host }}:{{ remote_dir }}/data/config.toml
 
+# Restart the voting service on the host, so it reads the pushed talks and settings.
+restart:
+    ssh {{ host }} "cd {{ compose_dir }} && docker compose restart voting"
+
 # Back up the votes on the host, copy the backup to backups/, and remove it from the host.
+# The voting service is part of the shared compose project, so compose runs from compose_dir.
 backup:
     #!/usr/bin/env bash
     set -euo pipefail
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
     file="backup-$stamp.sqlite3"
     mkdir -p backups
-    ssh {{ host }} "set -e; cd {{ remote_dir }}; \
+    ssh {{ host }} "set -e; cd {{ compose_dir }}; \
         docker compose exec -T voting python -m cfp_voting.backup --database /data/votes.sqlite3 --output /tmp/$file; \
-        docker compose cp voting:/tmp/$file ./$file; \
+        docker compose cp voting:/tmp/$file {{ remote_dir }}/$file; \
         docker compose exec -T voting rm /tmp/$file"
     scp {{ host }}:{{ remote_dir }}/$file backups/$file
     ssh {{ host }} "rm {{ remote_dir }}/$file"
