@@ -266,14 +266,16 @@ It uses plain `docker` and never touches `data/`.
 ## Operations
 
 The host is `pytexas@infra.pytx.org` and the folder is `/srv/pytexas/community-cfp-voting`.
-Both are variables at the top of the `justfile`.
+The service runs in the shared compose project in `/srv/pytexas`, which the `pytexas/infrastructure` repo owns, so compose commands run from there.
+All three are variables at the top of the `justfile`.
 
 - **Change the dates:** edit `opens_at` or `closes_at` in `data/config.toml`, run `just push-data`, and restart the service on the host.
 - **Add a question:** add a `[[questions]]` table to `data/config.toml` with a unique `id`, run `just push-data`, and restart.
 - **Withdraw a talk:** set `"withdrawn": true` on it in `data/anonymized/talks.json`, run `just push-data`, and restart.
 - **Push data:** `just push-data` runs `python -m cfp_voting.content.check` on both files, and only if that passes copies those two files, by name, to the same paths on the host.
   It stops with the problem printed when a file is invalid.
-- **Restart:** on the host, run `docker compose restart voting` in the folder.
+- **Restart:** `just restart` restarts the `voting` service on the host.
+  On the host itself, run `just restart voting` in `/srv/pytexas`.
   The app reads both files at start, so a restart is what makes a push take effect.
 - **Back up:** `just backup` runs `python -m cfp_voting.backup` in the container, copies the result to `backups/` with a UTC timestamp in its name, and removes it from the host.
   The copy includes rows still in the WAL file and is safe while the app is writing.
