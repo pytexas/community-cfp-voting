@@ -13,6 +13,11 @@ WeasyPrint renders the PDF report and needs these system packages:
 - libpango-1.0-0
 - libpangoft2-1.0-0
 - libharfbuzz-subset0
+- fonts-noto-color-emoji
+- fonts-noto-cjk
+
+The two font packages draw emoji and Chinese, Japanese, and Korean characters in a talk title.
+Without them the PDF prints empty boxes for those characters.
 
 ## Running Locally
 
@@ -52,7 +57,7 @@ Anything else is a 422.
 An address gets `dashboard_failures_per_minute` wrong passwords a minute.
 After that it gets 429 with `Retry-After`, even for the right password, so the limit cannot be used to find out which guess was right.
 Requests with no password do not count.
-The dashboard works before voting opens and after it closes, never sets a cookie, and answers with `Cache-Control: no-store`.
+The dashboard works before voting opens and after it closes, never sets a cookie, and marks every answer with `Cache-Control: no-store`, except the plain 500 page for an unexpected error, which holds no results.
 
 ### Groups
 
@@ -158,7 +163,7 @@ An unknown key stops the app from starting, so a typo is never ignored.
 |---|---|---|
 | `opens_at` | blank | When voting opens. Blank keeps voting closed |
 | `closes_at` | blank | When voting closes. Blank keeps voting open |
-| `super_votes` | 5 | "Can't miss it" votes per voter for talks |
+| `super_votes` | 5 | "Can't miss it" votes per voter for talks. At least 1 |
 | `stop_every` | 20 | Talks between stopping points |
 | `voters_per_ip` | 10 | Voters per IP hash that count normally |
 | `delete_ip_hashes_after_days` | 7 | Days after `closes_at` before IP hashes are deleted |
@@ -170,17 +175,25 @@ An unknown key stops the app from starting, so a typo is never ignored.
 A request over a limit gets 429 with a `Retry-After` header in whole seconds.
 An API request gets `{"error": "rate_limited"}`, and a page gets a short page that asks the voter to wait.
 The limits live in memory, so the app runs as one process and a restart clears the counts.
+The app is async and runs on one uvicorn worker, so one process serves many connections at once.
+A client that is slow to send its body or slow to read its answer waits in the event loop and holds no database connection.
+A burst of voters waits for a database connection when it must, up to 30 seconds, and gets no errors.
+Reports render one at a time in a worker thread, so a report in progress does not hold up a voter, and a second report waits for the first.
+`/health` opens a session only when address hashes are due for deletion.
 
 Write a time as a TOML date-time with a UTC offset, such as `2027-03-01T09:00:00-06:00`, or as a quoted string.
 A time without an offset stops the app from starting, and so does a number or digits-only text, which would otherwise read as a Unix timestamp.
 A `closes_at` that is not after `opens_at` stops it too.
 Write `""` to leave a time blank.
 
+Save `config.toml` and `talks.json` as UTF-8.
+A file in another encoding stops the app from starting, and the error names the file.
+
 Each `[[questions]]` table is a community question with these keys:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `id` | yes | A unique identifier |
+| `id` | yes | A unique identifier of letters, digits, hyphens, and underscores, such as `first-timer`. Any other character, a slash or a space for example, stops the app from starting, because the id is part of a web address |
 | `text` | yes | The question |
 | `after` | yes | The number of talks a voter must pass before the question appears |
 | `detail` | no | Markdown shown when the card is expanded |
@@ -202,7 +215,12 @@ The error names the key and the talk's position in the list, and never prints th
 ## Database and Migrations
 
 The app stores voters and votes in one SQLite file, named by `DATABASE_PATH`.
-Every connection uses WAL mode, foreign keys, and a 5 second busy timeout, and every transaction starts with `BEGIN IMMEDIATE`, so two requests that read and then write never fail with "database is locked".
+The app talks to it through SQLAlchemy's async engine and the aiosqlite driver.
+Every connection uses WAL mode, foreign keys, and a 5 second busy timeout.
+A request that writes uses the write pool, which holds one connection, and its transaction starts with `BEGIN IMMEDIATE`, so two requests that read and then write never fail with "database is locked".
+A request that only reads uses the read pool, which holds eight connections that are query-only, and its transaction starts with a plain `BEGIN`, so a page that only reads never waits for a writer.
+A voter's page also records when the voter was last seen, so it counts as a write.
+The migrations, the backup, and the content check use a plain synchronous connection with the same settings.
 Times are stored in UTC.
 `src/cfp_voting/database.py` is the one place that holds SQL text.
 
@@ -255,6 +273,9 @@ Both are variables at the top of the `justfile`.
   The app reads both files at start, so a restart is what makes a push take effect.
 - **Back up:** `just backup` runs `python -m cfp_voting.backup` in the container, copies the result to `backups/` with a UTC timestamp in its name, and removes it from the host.
   The copy includes rows still in the WAL file and is safe while the app is writing.
+  It holds no address hashes, because the privacy note promises they are deleted, and a copy that kept them would break that promise.
+  Voter flags stay, so the results are the same.
+  If the clean-up fails, no file is left behind.
   It refuses to overwrite a file and exits 1 with a message when the database is missing.
   Run it every day while voting is open.
 
@@ -270,12 +291,12 @@ Dependabot opens a weekly pull request for the Python packages and the workflow 
 2. Check that the app sees real visitor addresses.
    Do this before anyone has the link, because it opens voting.
    In `data/config.toml`, set `voters_per_ip = 1` and `opens_at` to a time in the past, then run `just push-data` and restart the service.
-   From two networks, such as home Wi-Fi and phone data, open the site, press Start, and Skip the first card.
-   A skip leaves every talk's results alone.
+   From two networks, such as home Wi-Fi and phone data, open the site, press Start, answer the first card if it is a question, and Skip the first talk.
+   A skip leaves every talk's results alone, but an answer to a question counts in that question's results.
    Open `/dashboard`.
    `Voters` should read 2 and `Shared address` should read 0.
    If `Voters` reads 1 and `Shared address` reads 1, both visitors reached the app as the proxy's address, so fix `TRUSTED_PROXIES` and the proxy and run the check again.
 3. Put the real `opens_at`, `closes_at`, and `voters_per_ip` (10 unless you chose another number) back in `data/config.toml`, run `just push-data`, and restart the service.
    Until `opens_at` the app answers Start and votes with 403.
-4. The two test voters stay in the database with one skip each and count as two voters in the totals, because the app has no way to remove a voter.
+4. The two test voters stay in the database with a skip each (and a question answer when a question comes first) and count as two voters in the totals, because the app has no way to remove a voter.
 5. Run `just backup` once, and open the saved file to confirm it holds the votes table.

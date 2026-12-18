@@ -58,10 +58,13 @@
       <p class="mt-4"><a href="/review" class="deck-link">Review your votes</a></p>
     </section>
 
-    <section id="finished" class="panel" x-cloak x-show="finished">
+    <section id="finished" class="panel" x-cloak x-show="finished" :data-ready="settled && !busy">
       <h2 id="finished-title" tabindex="-1" class="mb-2 text-2xl font-bold">Thank You</h2>
       <p>You have been through every talk. The organizers use your votes as one data point when they plan the program.</p>
-      <p class="mt-4"><a href="/review" class="deck-link">Review your votes</a></p>
+      <p class="mt-4 flex flex-wrap items-center gap-3">
+        <a href="/review" class="deck-link">Review your votes</a>
+        <button type="button" class="btn btn-quiet" x-cloak x-show="canUndo" :disabled="unsaved" @click="undo()">Undo</button>
+      </p>
     </section>
 
     <footer class="deck-footer">

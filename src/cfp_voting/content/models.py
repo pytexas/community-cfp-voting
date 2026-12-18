@@ -32,13 +32,14 @@ class Question(StrictModel):
     """A community question shown as a card in the deck.
 
     Attributes:
-        id: The question's unique identifier.
+        id: The question's unique identifier. It becomes part of a web address, so it holds only letters,
+            digits, hyphens, and underscores.
         text: The question the voter answers.
         after: The number of talks a voter must pass before the question is due.
         detail: Optional Markdown shown when the card is expanded.
     """
 
-    id: str = Field(min_length=1)
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     text: str = Field(min_length=1)
     after: int = Field(ge=0)
     detail: str | None = None
@@ -58,7 +59,7 @@ class Limits(StrictModel):
         dashboard_failures_per_minute: Failed dashboard logins one IP address gets each minute.
     """
 
-    super_votes: int = Field(default=5, ge=0)
+    super_votes: int = Field(default=5, ge=1)
     stop_every: int = Field(default=20, ge=1)
     voters_per_ip: int = Field(default=10, ge=1)
     delete_ip_hashes_after_days: int = Field(default=7, ge=0)

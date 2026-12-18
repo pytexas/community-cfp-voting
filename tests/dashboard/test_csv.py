@@ -39,14 +39,14 @@ def read_csv(content: bytes) -> list[list[str]]:
 
 @pytest.fixture
 def client(
-    make_client: Callable[..., TestClient], session_factory: sessionmaker[Session], cast_many: Callable[..., None]
+    make_client: Callable[..., TestClient], session_factory: sessionmaker[Session], seed_many: Callable[..., None]
 ) -> TestClient:
     """Provide a client on an app with four talks, known votes, and one flagged voter.
 
     Args:
         make_client: The app factory.
         session_factory: The factory for the test database.
-        cast_many: The function that casts many votes at once.
+        seed_many: The function that casts many votes at once.
 
     Returns:
         A client for the app.
@@ -54,8 +54,8 @@ def client(
     app_client = make_client(talks=TALKS)
     with session_factory() as session:
         for code, answers in COUNTS.items():
-            cast_many(session, code, answers)
-        cast_many(session, "ZQ-004", {VoteValue.SUPER: 1}, flag=FlagReason.SPEED)
+            seed_many(session, code, answers)
+        seed_many(session, "ZQ-004", {VoteValue.SUPER: 1}, flag=FlagReason.SPEED)
         session.commit()
     return app_client
 

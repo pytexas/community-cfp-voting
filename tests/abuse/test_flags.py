@@ -7,9 +7,9 @@ from cfp_voting.abuse.service import shared_ip_flag, speed_flag
 from cfp_voting.voting.models import FlagReason
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
-    from sqlalchemy.orm import Session
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from cfp_voting.voting.models import Voter
     from tests.conftest import Clock
@@ -36,40 +36,44 @@ def times_every(clock: Clock, gap: timedelta, count: int) -> list[datetime]:
 class TestSharedIpFlag:
     """The first voters on an address count normally and later ones are flagged."""
 
-    def test_the_first_ten_voters_are_not_flagged_and_the_eleventh_is(
-        self, session: Session, make_voter: Callable[..., Voter]
+    async def test_the_first_ten_voters_are_not_flagged_and_the_eleventh_is(
+        self, session: AsyncSession, make_voter: Callable[..., Awaitable[Voter]]
     ) -> None:
         """Ten voters are already stored, so the next one is the 11th."""
         for stored in range(LIMIT):
-            assert shared_ip_flag(session, HASH, LIMIT) is None, stored
-            make_voter(session, ip_hash=HASH)
+            assert await shared_ip_flag(session, HASH, LIMIT) is None, stored
+            await make_voter(session, ip_hash=HASH)
 
-        assert shared_ip_flag(session, HASH, LIMIT) is FlagReason.SHARED_IP
+        assert await shared_ip_flag(session, HASH, LIMIT) is FlagReason.SHARED_IP
 
-    def test_the_limit_comes_from_the_argument(self, session: Session, make_voter: Callable[..., Voter]) -> None:
+    async def test_the_limit_comes_from_the_argument(
+        self, session: AsyncSession, make_voter: Callable[..., Awaitable[Voter]]
+    ) -> None:
         """A limit of two flags the third voter."""
-        make_voter(session, ip_hash=HASH)
-        make_voter(session, ip_hash=HASH)
+        await make_voter(session, ip_hash=HASH)
+        await make_voter(session, ip_hash=HASH)
 
-        assert shared_ip_flag(session, HASH, 2) is FlagReason.SHARED_IP
-        assert shared_ip_flag(session, HASH, 3) is None
+        assert await shared_ip_flag(session, HASH, 2) is FlagReason.SHARED_IP
+        assert await shared_ip_flag(session, HASH, 3) is None
 
-    def test_voters_on_other_addresses_are_unaffected(self, session: Session, make_voter: Callable[..., Voter]) -> None:
+    async def test_voters_on_other_addresses_are_unaffected(
+        self, session: AsyncSession, make_voter: Callable[..., Awaitable[Voter]]
+    ) -> None:
         """Only voters with the same hash count."""
         for _voter in range(LIMIT + 3):
-            make_voter(session, ip_hash=HASH)
+            await make_voter(session, ip_hash=HASH)
 
-        assert shared_ip_flag(session, OTHER_HASH, LIMIT) is None
+        assert await shared_ip_flag(session, OTHER_HASH, LIMIT) is None
 
-    def test_voters_with_deleted_hashes_never_share_an_address(
-        self, session: Session, make_voter: Callable[..., Voter]
+    async def test_voters_with_deleted_hashes_never_share_an_address(
+        self, session: AsyncSession, make_voter: Callable[..., Awaitable[Voter]]
     ) -> None:
         """After deletion, many voters have no hash, and that is not an address."""
         for _voter in range(LIMIT + 3):
-            make_voter(session, ip_hash=None)
-            make_voter(session, ip_hash="")
+            await make_voter(session, ip_hash=None)
+            await make_voter(session, ip_hash="")
 
-        assert shared_ip_flag(session, "", LIMIT) is None
+        assert await shared_ip_flag(session, "", LIMIT) is None
 
 
 class TestSpeedFlag:

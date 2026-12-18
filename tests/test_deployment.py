@@ -60,6 +60,10 @@ class TestImage:
         for package in ("libpango-1.0-0", "libpangoft2-1.0-0", "libharfbuzz-subset0"):
             assert package in DOCKERFILE
 
+    def test_the_image_installs_fonts_for_emoji_and_cjk_characters(self) -> None:
+        for package in ("fonts-noto-color-emoji", "fonts-noto-cjk"):
+            assert package in DOCKERFILE
+
     def test_the_app_does_not_run_as_root(self) -> None:
         assert re.search(r"^USER voting$", DOCKERFILE, re.MULTILINE)
 

@@ -16,9 +16,11 @@ RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.14-slim-bookworm
 
-# WeasyPrint needs these to draw the PDF report.
+# WeasyPrint needs these to draw the PDF report. The Noto fonts cover emoji and Chinese, Japanese, and Korean
+# characters in a talk title, which the bundled report fonts lack.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
+        fonts-noto-color-emoji fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --system --uid 10001 --no-create-home voting \

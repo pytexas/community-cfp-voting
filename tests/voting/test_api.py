@@ -14,6 +14,7 @@ from tests.voting.web import COOKIE_NAME, OTHER_ORIGIN, SAME_ORIGIN, TALK_CODES,
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.orm import Session, sessionmaker
     from starlette.testclient import TestClient
 
@@ -265,8 +266,8 @@ class TestVoteRoute:
         client = started(make_client, raise_server_exceptions=False)
         card_id = client.get("/api/deck", headers=SAME_ORIGIN).json()["card"]["id"]
 
-        def save_then_fail(
-            session: Session,
+        async def save_then_fail(
+            session: AsyncSession,
             content: Content,
             lookup: CardLookup,
             voter: Voter,
@@ -288,7 +289,7 @@ class TestVoteRoute:
             Raises:
                 RuntimeError: Always, after the vote is saved.
             """
-            record_vote(session, content, lookup, voter, card_id, value, now)
+            await record_vote(session, content, lookup, voter, card_id, value, now)
             raise RuntimeError("the connection dropped")
 
         monkeypatch.setattr(router, "record_vote", save_then_fail)

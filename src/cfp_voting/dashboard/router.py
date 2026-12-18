@@ -1,11 +1,12 @@
 """The organizer dashboard."""
 
+import asyncio
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Form, Path, Query, Request  # noqa: TC002  (FastAPI reads the route annotations at runtime)
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from cfp_voting.dashboard.auth import NoStoreRoute, organizer_only
+from cfp_voting.dashboard.auth import organizer_only
 from cfp_voting.dashboard.export import build_csv, csv_filename
 from cfp_voting.dashboard.groups import GroupDraft, GroupError, GroupForm, list_groups, save_group
 from cfp_voting.dashboard.models import TalkGroup
@@ -18,18 +19,24 @@ from cfp_voting.dashboard.service import (
     sort_talks,
     view_query,
 )
-from cfp_voting.dependencies import ContextDep, NowDep, SessionDep, require_same_origin  # noqa: TC001  (read at runtime)
+from cfp_voting.dependencies import (  # noqa: TC001  (read at runtime)
+    ContextDep,
+    NowDep,
+    ReadSession,
+    WriteSession,
+    require_same_origin,
+)
 from cfp_voting.errors import ApiError, ErrorOut
 from cfp_voting.reports.service import render_report, report_filename
 from cfp_voting.results.service import RANKING_EXPLANATION, calculate_results
 
 if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from cfp_voting.dependencies import AppContext
 
-# The password check and the no-store header are on the router, so a route added here cannot miss them.
-router = APIRouter(prefix="/dashboard", dependencies=[Depends(organizer_only)], route_class=NoStoreRoute)
+# The password check is on the router, so a route added here cannot miss it.
+router = APIRouter(prefix="/dashboard", dependencies=[Depends(organizer_only)])
 
 ViewQuery = Annotated[DashboardView, Query()]
 # A row ID outside SQLite's integer range would be an error in the query, so it is a 422 here.
@@ -38,8 +45,8 @@ GroupId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 same_origin = [Depends(require_same_origin)]
 
 
-def render_dashboard(
-    request: Request, context: AppContext, session: Session, view: DashboardView, draft: GroupDraft | None = None
+async def render_dashboard(
+    request: Request, context: AppContext, session: AsyncSession, view: DashboardView, draft: GroupDraft | None = None
 ) -> HTMLResponse:
     """Build the dashboard page, with a refused group form's message and typed values when there is one.
 
@@ -53,11 +60,8 @@ def render_dashboard(
     Returns:
         The page. Status code: 200, or 422 when a draft is given.
     """
-    results = calculate_results(session, context.content, view.include_flagged)
-    groups = list_groups(session, results)
-
-    # Results hold no database rows, so end the transaction (and its write lock) before the page renders.
-    session.commit()
+    results = await calculate_results(session, context.content, view.include_flagged)
+    groups = await list_groups(session, results)
     page = {
         "results": results,
         "talks": sort_talks(results.talks, view.sort, view.direction),
@@ -78,70 +82,74 @@ def render_dashboard(
 
 
 @router.get("", response_class=HTMLResponse)
-def dashboard(request: Request, context: ContextDep, session: SessionDep, view: ViewQuery) -> HTMLResponse:
+async def dashboard(request: Request, context: ContextDep, session: ReadSession, view: ViewQuery) -> HTMLResponse:
     """Show the totals, the talk results, the groups, and the question results.
 
     It works before voting opens and after it closes, and it never sets the voter cookie.
+    It only reads, so it takes a read session and never waits for a writer.
 
     Args:
         request: The request.
         context: The app's startup objects.
-        session: The request's session.
+        session: The request's read session.
         view: The sort column, its direction, and whether flagged voters are counted. Equal values stay in rank order.
 
     Returns:
         The dashboard page. Status code: 200. An unknown sort or direction is a 422.
     """
-    return render_dashboard(request, context, session, view)
+    return await render_dashboard(request, context, session, view)
 
 
 @router.get("/results.csv")
-def results_csv(context: ContextDep, session: SessionDep, now: NowDep, include_flagged: bool = False) -> Response:
+async def results_csv(
+    context: ContextDep, session: ReadSession, now: NowDep, include_flagged: bool = False
+) -> Response:
     """Download the results table as a CSV, in rank order whatever sort the page has.
 
     Args:
         context: The app's startup objects.
-        session: The request's session.
+        session: The request's read session.
         now: The current time, for the file name.
         include_flagged: Whether flagged voters are counted.
 
     Returns:
         A UTF-8 CSV attachment.
     """
-    results = calculate_results(session, context.content, include_flagged)
-
-    # Results hold no database rows, so end the transaction (and its write lock) before the file is built.
-    session.commit()
+    results = await calculate_results(session, context.content, include_flagged)
     headers = {"Content-Disposition": f'attachment; filename="{csv_filename(now)}"'}
     return Response(build_csv(results), media_type="text/csv", headers=headers)
 
 
 @router.get("/report.pdf")
-def report_pdf(context: ContextDep, session: SessionDep, now: NowDep, include_flagged: bool = False) -> Response:
+async def report_pdf(context: ContextDep, now: NowDep, include_flagged: bool = False) -> Response:
     """Download the results as a PDF report.
+
+    Reports render one at a time, because WeasyPrint holds the interpreter while it works and
+    several at once would starve every other request. A report that waits its turn waits in the
+    event loop. It reads the results in a short read session of its own and closes it before it
+    renders, and the render runs in a worker thread, so the event loop keeps serving voters and
+    no database connection is held while the PDF is made.
 
     Args:
         context: The app's startup objects.
-        session: The request's session.
         now: The current time, for the report and the file name.
         include_flagged: Whether flagged voters are counted.
 
     Returns:
         A PDF attachment.
     """
-    results = calculate_results(session, context.content, include_flagged)
-
-    # Rendering takes seconds. Close the session first, so its write lock never holds up a voter.
-    session.close()
-    pdf = render_report(results, context.content.config, now)
+    async with context.report_lock:
+        async with context.database.read_session() as session:
+            results = await calculate_results(session, context.content, include_flagged)
+        pdf = await asyncio.to_thread(render_report, results, context.content.config, now)
     headers = {"Content-Disposition": f'attachment; filename="{report_filename(now)}"'}
     return Response(pdf, media_type="application/pdf", headers=headers)
 
 
-def save_and_return(
+async def save_and_return(
     request: Request,
     context: AppContext,
-    session: Session,
+    session: AsyncSession,
     view: DashboardView,
     form: GroupForm,
     group: TalkGroup | None,
@@ -160,12 +168,12 @@ def save_and_return(
         A 303 redirect to the dashboard, or the page with status 422 and nothing saved.
     """
     try:
-        save_group(session, context.content, form.name, form.codes, group)
+        await save_group(session, context.content, form.name, form.codes, group)
     except GroupError as error:
         draft = GroupDraft(
             group_id=None if group is None else group.id, name=form.name, codes=form.codes, message=str(error)
         )
-        return render_dashboard(request, context, session, view, draft)
+        return await render_dashboard(request, context, session, view, draft)
     return back_to_groups(view)
 
 
@@ -181,7 +189,7 @@ def back_to_groups(view: DashboardView) -> RedirectResponse:
     return RedirectResponse(f"{dashboard_url(view.sort, view.direction, view.include_flagged)}#groups", status_code=303)
 
 
-def find_group(session: Session, group_id: int) -> TalkGroup:
+async def find_group(session: AsyncSession, group_id: int) -> TalkGroup:
     """Look up the group a form names.
 
     Args:
@@ -194,17 +202,17 @@ def find_group(session: Session, group_id: int) -> TalkGroup:
     Raises:
         ApiError: 404 "not_found" when there is no such group.
     """
-    group = session.get(TalkGroup, group_id)
+    group = await session.get(TalkGroup, group_id)
     if group is None:
         raise ApiError(404, ErrorOut(error="not_found"))
     return group
 
 
 @router.post("/groups", dependencies=same_origin)
-def create_group(
+async def create_group(
     request: Request,
     context: ContextDep,
-    session: SessionDep,
+    session: WriteSession,
     view: ViewQuery,
     form: Annotated[GroupForm, Form()],
 ) -> Response:
@@ -220,14 +228,14 @@ def create_group(
     Returns:
         A redirect to the dashboard, or the page with a message and status 422.
     """
-    return save_and_return(request, context, session, view, form, None)
+    return await save_and_return(request, context, session, view, form, None)
 
 
 @router.post("/groups/{group_id}", dependencies=same_origin)
-def update_group(
+async def update_group(
     request: Request,
     context: ContextDep,
-    session: SessionDep,
+    session: WriteSession,
     group_id: GroupId,
     view: ViewQuery,
     form: Annotated[GroupForm, Form()],
@@ -245,11 +253,11 @@ def update_group(
     Returns:
         A redirect to the dashboard, or the page with a message and status 422. A missing group is a 404.
     """
-    return save_and_return(request, context, session, view, form, find_group(session, group_id))
+    return await save_and_return(request, context, session, view, form, await find_group(session, group_id))
 
 
 @router.post("/groups/{group_id}/delete", dependencies=same_origin)
-def delete_group(session: SessionDep, group_id: GroupId, view: ViewQuery) -> Response:
+async def delete_group(session: WriteSession, group_id: GroupId, view: ViewQuery) -> Response:
     """Delete a group. Its talks, votes, and ranks are not touched.
 
     Args:
@@ -260,5 +268,5 @@ def delete_group(session: SessionDep, group_id: GroupId, view: ViewQuery) -> Res
     Returns:
         A redirect to the dashboard. A missing group is a 404.
     """
-    session.delete(find_group(session, group_id))
+    await session.delete(await find_group(session, group_id))
     return back_to_groups(view)

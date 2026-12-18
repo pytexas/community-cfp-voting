@@ -65,7 +65,7 @@ ORDERS = {
 
 @pytest.fixture
 def client(
-    make_client: Callable[..., TestClient], session_factory: sessionmaker[Session], cast_many: Callable[..., None]
+    make_client: Callable[..., TestClient], session_factory: sessionmaker[Session], seed_many: Callable[..., None]
 ) -> TestClient:
     """Provide a client on an app with four talks, two questions, and known votes.
 
@@ -75,7 +75,7 @@ def client(
     Args:
         make_client: The app factory.
         session_factory: The factory for the test database.
-        cast_many: The function that casts many votes at once.
+        seed_many: The function that casts many votes at once.
 
     Returns:
         A client for the app.
@@ -83,11 +83,11 @@ def client(
     app_client = make_client(talks=TALKS, questions_toml=QUESTIONS)
     with session_factory() as session:
         for code, answers in COUNTS.items():
-            cast_many(session, code, answers)
-        cast_many(session, "ZQ-004", {NO: 2}, flag=FlagReason.SHARED_IP)
-        cast_many(session, "ZQ-004", {SUPER: 1}, flag=FlagReason.SPEED)
-        cast_many(session, "first-timer", {YES: 5, NO: 2}, kind=CardKind.QUESTION)
-        cast_many(session, "first-timer", {NO: 1}, kind=CardKind.QUESTION, flag=FlagReason.SPEED)
+            seed_many(session, code, answers)
+        seed_many(session, "ZQ-004", {NO: 2}, flag=FlagReason.SHARED_IP)
+        seed_many(session, "ZQ-004", {SUPER: 1}, flag=FlagReason.SPEED)
+        seed_many(session, "first-timer", {YES: 5, NO: 2}, kind=CardKind.QUESTION)
+        seed_many(session, "first-timer", {NO: 1}, kind=CardKind.QUESTION, flag=FlagReason.SPEED)
         session.commit()
     return app_client
 

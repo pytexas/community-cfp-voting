@@ -22,7 +22,7 @@ class TalkGroup(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(GROUP_NAME_LENGTH))
     members: Mapped[list[TalkGroupMember]] = relationship(
-        back_populates="group", cascade="all, delete-orphan", order_by="TalkGroupMember.talk_code"
+        back_populates="group", cascade="all, delete-orphan", order_by="TalkGroupMember.talk_code", lazy="selectin"
     )
 
 

@@ -56,3 +56,17 @@ class TestCheck:
 
         assert exit_code == 1
         assert "super_vots" in capsys.readouterr().err
+
+    def test_a_file_that_is_not_utf8_exits_1_and_names_the_file(
+        self,
+        tmp_path: Path,
+        write_config: Callable[[str], Path],
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        talks_path = tmp_path / "latin.json"
+        talks_path.write_bytes('[{"code": "T-1", "title": "Café", "description": "x"}]'.encode("latin-1"))
+
+        exit_code = check.main(["--talks", str(talks_path), "--config", str(write_config(VALID_CONFIG))])
+
+        assert exit_code == 1
+        assert "latin.json" in capsys.readouterr().err

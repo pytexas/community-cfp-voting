@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from random import Random
 
-    from sqlalchemy.orm import Session
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from cfp_voting.content.models import Content, VotingConfig
     from cfp_voting.voting.cards import CardLookup
@@ -62,7 +62,9 @@ def cookie_expiry(config: VotingConfig, now: datetime) -> datetime:
     return config.closes_at + timedelta(days=COOKIE_DAYS_AFTER_CLOSING)
 
 
-def start_voter(session: Session, content: Content, now: datetime, rng: Random, ip_hash: str) -> tuple[Voter, str]:
+async def start_voter(
+    session: AsyncSession, content: Content, now: datetime, rng: Random, ip_hash: str
+) -> tuple[Voter, str]:
     """Create a voter with their one list of talks.
 
     The order is made once, here, and saved with the voter. The position is an index into it,
@@ -82,10 +84,12 @@ def start_voter(session: Session, content: Content, now: datetime, rng: Random, 
         The saved voter, and the raw token for their cookie. The token is not stored.
     """
     votes_per_talk = dict(
-        session.execute(
-            select(Vote.card_id, func.count())
-            .where(Vote.card_kind == CardKind.TALK, Vote.value != VoteValue.SKIP)
-            .group_by(Vote.card_id)
+        (
+            await session.execute(
+                select(Vote.card_id, func.count())
+                .where(Vote.card_kind == CardKind.TALK, Vote.value != VoteValue.SKIP)
+                .group_by(Vote.card_id)
+            )
         ).all()
     )
 
@@ -98,18 +102,18 @@ def start_voter(session: Session, content: Content, now: datetime, rng: Random, 
     voter = Voter(
         token_hash=hash_token(token),
         ip_hash=ip_hash or None,
-        flag_reason=shared_ip_flag(session, ip_hash, content.config.voters_per_ip),
+        flag_reason=await shared_ip_flag(session, ip_hash, content.config.voters_per_ip),
         card_order=card_order,
         position=0,
         created_at=now,
         last_seen_at=now,
     )
     session.add(voter)
-    session.flush()
+    await session.flush()
     return voter, token
 
 
-def find_voter(session: Session, content: Content, token: str, now: datetime) -> Voter | None:
+async def find_voter(session: AsyncSession, content: Content, token: str, now: datetime) -> Voter | None:
     """Find a voter by their cookie token, and bring their order up to date.
 
     Active talks missing from the voter's order are added at the end, in file order. A talk
@@ -125,7 +129,7 @@ def find_voter(session: Session, content: Content, token: str, now: datetime) ->
     Returns:
         The voter, or None when no voter has that token.
     """
-    voter = session.scalar(select(Voter).where(Voter.token_hash == hash_token(token)))
+    voter = await session.scalar(select(Voter).where(Voter.token_hash == hash_token(token)))
     if voter is None:
         return None
 
@@ -158,8 +162,8 @@ class DeckState(BaseModel):
     finished: bool
 
 
-def deck_state(
-    session: Session, content: Content, lookup: CardLookup, voter: Voter, just_voted: CardKind | None = None
+async def deck_state(
+    session: AsyncSession, content: Content, lookup: CardLookup, voter: Voter, just_voted: CardKind | None = None
 ) -> DeckState:
     """Work out the voter's next card and the numbers that go with it.
 
@@ -191,7 +195,7 @@ def deck_state(
     Returns:
         The deck state.
     """
-    votes = session.scalars(select(Vote).where(Vote.voter_id == voter.id)).all()
+    votes = (await session.scalars(select(Vote).where(Vote.voter_id == voter.id))).all()
     active_codes = {talk.code for talk in content.talks if not talk.withdrawn}
     question_ids = {question.id for question in content.config.questions}
 
@@ -234,8 +238,8 @@ def deck_state(
     )
 
 
-def record_vote(
-    session: Session,
+async def record_vote(
+    session: AsyncSession,
     content: Content,
     lookup: CardLookup,
     voter: Voter,
@@ -283,27 +287,29 @@ def record_vote(
         raise ValueNotAllowedError("a question cannot be skipped")
 
     # A first vote must be on the current card. A card with a vote can be changed from anywhere.
-    vote = session.scalar(
+    vote = await session.scalar(
         select(Vote).where(Vote.voter_id == voter.id, Vote.card_kind == card.kind, Vote.card_id == card.card_id)
     )
     if vote is None:
-        current = deck_state(session, content, lookup, voter).card
+        current = (await deck_state(session, content, lookup, voter)).card
         if current is None or current.public_id != card.public_id:
             raise CardNotCurrentError(card_id)
 
     # An unchanged vote is a retry, so it never trips the limit.
     unchanged = vote is not None and vote.value is value
     if value is VoteValue.SUPER and card.kind is CardKind.TALK and not unchanged:
-        picks = session.scalars(
-            select(Vote)
-            .where(
-                Vote.voter_id == voter.id,
-                Vote.card_kind == CardKind.TALK,
-                Vote.value == VoteValue.SUPER,
-                Vote.card_id.in_(active_codes),
-                Vote.card_id != card.card_id,
+        picks = (
+            await session.scalars(
+                select(Vote)
+                .where(
+                    Vote.voter_id == voter.id,
+                    Vote.card_kind == CardKind.TALK,
+                    Vote.value == VoteValue.SUPER,
+                    Vote.card_id.in_(active_codes),
+                    Vote.card_id != card.card_id,
+                )
+                .order_by(Vote.id)
             )
-            .order_by(Vote.id)
         ).all()
         if len(picks) >= content.config.super_votes:
             raise SuperVotesSpentError([lookup.talks[pick.card_id] for pick in picks])
@@ -311,7 +317,7 @@ def record_vote(
     # The savepoint puts the vote and the position in one unit, so a failed save leaves both as they were.
     first_cast = vote is None
     if not unchanged:
-        with session.begin_nested():
+        async with session.begin_nested():
             if vote is None:
                 vote = Vote(
                     voter_id=voter.id,
@@ -330,13 +336,15 @@ def record_vote(
 
     # Only a new vote adds a gap; changing an old one leaves the first-cast times alone.
     if first_cast and voter.flag_reason is None:
-        cast_times = session.scalars(select(Vote.created_at).where(Vote.voter_id == voter.id).order_by(Vote.id)).all()
+        cast_times = (
+            await session.scalars(select(Vote.created_at).where(Vote.voter_id == voter.id).order_by(Vote.id))
+        ).all()
         voter.flag_reason = speed_flag(cast_times)
 
     # Only the voter's newest vote can be a stopping point, and only when it was just cast or is a retry of that cast.
-    newest_id = session.scalar(select(func.max(Vote.id)).where(Vote.voter_id == voter.id))
+    newest_id = await session.scalar(select(func.max(Vote.id)).where(Vote.voter_id == voter.id))
     just_cast = vote is not None and vote.id == newest_id and (first_cast or unchanged)
-    return deck_state(session, content, lookup, voter, card.kind if just_cast else None)
+    return await deck_state(session, content, lookup, voter, card.kind if just_cast else None)
 
 
 def in_deck(content: Content) -> ColumnElement[bool]:
@@ -356,7 +364,7 @@ def in_deck(content: Content) -> ColumnElement[bool]:
     )
 
 
-def undo_last_vote(session: Session, content: Content, lookup: CardLookup, voter: Voter) -> DeckState:
+async def undo_last_vote(session: AsyncSession, content: Content, lookup: CardLookup, voter: Voter) -> DeckState:
     """Remove the voter's newest vote and bring its card back.
 
     "Newest" means first cast, not last changed: it is the highest row ID, because times can tie.
@@ -374,15 +382,15 @@ def undo_last_vote(session: Session, content: Content, lookup: CardLookup, voter
     Returns:
         The deck state after the undo.
     """
-    newest = session.scalar(
+    newest = await session.scalar(
         select(Vote).where(Vote.voter_id == voter.id, in_deck(content)).order_by(Vote.id.desc()).limit(1)
     )
     if newest is not None:
         if newest.card_kind is CardKind.TALK:
             voter.position = min(voter.position, voter.card_order.index(newest.card_id))
-        session.delete(newest)
-        session.flush()
-    return deck_state(session, content, lookup, voter)
+        await session.delete(newest)
+        await session.flush()
+    return await deck_state(session, content, lookup, voter)
 
 
 class ReviewItem(BaseModel):
@@ -397,8 +405,8 @@ class ReviewItem(BaseModel):
     value: VoteValue
 
 
-def list_votes(
-    session: Session, content: Content, lookup: CardLookup, voter: Voter, value: VoteValue | None = None
+async def list_votes(
+    session: AsyncSession, content: Content, lookup: CardLookup, voter: Voter, value: VoteValue | None = None
 ) -> list[ReviewItem]:
     """List the cards the voter has answered, in the order they first answered them.
 
@@ -420,4 +428,6 @@ def list_votes(
         query = query.where(Vote.value == value)
 
     cards = {CardKind.TALK: lookup.talks, CardKind.QUESTION: lookup.questions}
-    return [ReviewItem(card=cards[vote.card_kind][vote.card_id], value=vote.value) for vote in session.scalars(query)]
+    return [
+        ReviewItem(card=cards[vote.card_kind][vote.card_id], value=vote.value) for vote in await session.scalars(query)
+    ]

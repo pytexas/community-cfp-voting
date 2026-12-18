@@ -8,9 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from cfp_voting.voting.models import CardKind, Vote, Voter, VoteValue
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
-    from sqlalchemy.orm import Session
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from tests.conftest import Clock
 
@@ -41,25 +41,25 @@ def build_vote(voter: Voter, card_kind: CardKind, card_id: str, value: VoteValue
 class TestVoteConstraints:
     """Database rules on the votes table."""
 
-    def test_second_vote_for_the_same_voter_and_card_is_rejected(
-        self, session: Session, make_voter: Callable[..., Voter], clock: Clock
+    async def test_second_vote_for_the_same_voter_and_card_is_rejected(
+        self, session: AsyncSession, make_voter: Callable[..., Awaitable[Voter]], clock: Clock
     ) -> None:
         """The database allows one vote per voter per card."""
-        voter = make_voter(session)
+        voter = await make_voter(session)
         session.add(build_vote(voter, CardKind.TALK, "T-001", VoteValue.YES, clock))
-        session.flush()
+        await session.flush()
 
         session.add(build_vote(voter, CardKind.TALK, "T-001", VoteValue.NO, clock))
 
         with pytest.raises(IntegrityError):
-            session.flush()
+            await session.flush()
 
-    def test_same_card_by_another_voter_or_another_card_by_the_same_voter_is_allowed(
-        self, session: Session, make_voter: Callable[..., Voter], clock: Clock
+    async def test_same_card_by_another_voter_or_another_card_by_the_same_voter_is_allowed(
+        self, session: AsyncSession, make_voter: Callable[..., Awaitable[Voter]], clock: Clock
     ) -> None:
         """The unique constraint covers the voter, the card kind, and the card together."""
-        first_voter = make_voter(session)
-        second_voter = make_voter(session)
+        first_voter = await make_voter(session)
+        second_voter = await make_voter(session)
 
         session.add_all(
             [
@@ -70,9 +70,9 @@ class TestVoteConstraints:
             ]
         )
 
-        session.flush()
+        await session.flush()
 
-    def test_vote_for_an_unknown_voter_is_rejected(self, session: Session, clock: Clock) -> None:
+    async def test_vote_for_an_unknown_voter_is_rejected(self, session: AsyncSession, clock: Clock) -> None:
         """Foreign keys are on, so a vote cannot point at a voter that does not exist."""
         session.add(
             Vote(
@@ -86,4 +86,4 @@ class TestVoteConstraints:
         )
 
         with pytest.raises(IntegrityError):
-            session.flush()
+            await session.flush()

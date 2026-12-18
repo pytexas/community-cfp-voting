@@ -50,16 +50,22 @@ test:
     uv run pytest
 
 # Build the image, run it on the example files with throwaway secrets, and check /health and the PDF.
+# One talk title gets an emoji and Chinese characters, so the PDF shows whether the image has their fonts.
 smoke:
     #!/usr/bin/env bash
     set -euo pipefail
     name="cfp-voting-smoke-$$"
-    trap 'docker rm --force --volumes "$name" >/dev/null 2>&1 || true' EXIT
+    workdir="$(mktemp -d)"
+    trap 'docker rm --force --volumes "$name" >/dev/null 2>&1 || true; rm -rf "$workdir"' EXIT
+    glyphs="$(printf '\xf0\x9f\x90\x8d \xe4\xbd\xa0\xe5\xa5\xbd')"
+    sed "1,/\"title\"/ s/\"title\": \"/&$glyphs /" talks.example.json > "$workdir/talks.json"
+    chmod 755 "$workdir"
+    chmod 644 "$workdir/talks.json"
     docker build --tag {{ image }}:smoke .
     docker run --detach --name "$name" \
         --env IP_HASH_KEY="smoke-only-key-not-a-secret-0123456789" \
         --env DASHBOARD_PASSWORD="smoke-only-password" \
-        --volume "$PWD/talks.example.json:/config/talks.json:ro" \
+        --volume "$workdir/talks.json:/config/talks.json:ro" \
         --volume "$PWD/config.example.toml:/config/config.toml:ro" \
         {{ image }}:smoke >/dev/null
     test "$(docker exec "$name" id -u)" != "0"
@@ -85,6 +91,7 @@ smoke:
         raise SystemExit("smoke: the report is not a PDF")
     print(f"smoke: ok, PDF of {len(body)} bytes")
     PY
+    ! docker logs "$name" 2>&1 | grep --fixed-strings .notdef
 
 # Check data/anonymized/talks.json and data/config.toml, then copy those two files to the host.
 push-data:

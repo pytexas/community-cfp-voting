@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from httpx2 import Response
+    from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.orm import Session, sessionmaker
     from starlette.testclient import TestClient
 
@@ -31,14 +32,14 @@ WITHDRAWN_TALKS = [*TALKS[:3], {**TALKS[3], "withdrawn": True}]
 
 @pytest.fixture
 def client(
-    make_client: Callable[..., TestClient], session_factory: sessionmaker[Session], cast_many: Callable[..., None]
+    make_client: Callable[..., TestClient], session_factory: sessionmaker[Session], seed_many: Callable[..., None]
 ) -> TestClient:
     """Provide a client on an app with four talks and known votes.
 
     Args:
         make_client: The app factory.
         session_factory: The factory for the test database.
-        cast_many: The function that casts many votes at once.
+        seed_many: The function that casts many votes at once.
 
     Returns:
         A client for the app.
@@ -46,7 +47,7 @@ def client(
     app_client = make_client(talks=TALKS)
     with session_factory() as session:
         for code, answers in COUNTS.items():
-            cast_many(session, code, answers)
+            seed_many(session, code, answers)
         session.commit()
     return app_client
 
@@ -126,25 +127,25 @@ def page_text(client: TestClient) -> str:
 class TestModels:
     """The database holds the rule that a talk is in one group."""
 
-    def test_the_same_talk_cannot_be_in_two_groups(self, session: Session) -> None:
+    async def test_the_same_talk_cannot_be_in_two_groups(self, session: AsyncSession) -> None:
         first = TalkGroup(name="First", members=[TalkGroupMember(talk_code="ZQ-001")])
         second = TalkGroup(name="Second", members=[TalkGroupMember(talk_code="ZQ-001")])
         session.add_all([first, second])
 
         with pytest.raises(IntegrityError):
-            session.flush()
+            await session.flush()
 
-    def test_deleting_a_group_deletes_its_members(self, session: Session) -> None:
+    async def test_deleting_a_group_deletes_its_members(self, session: AsyncSession) -> None:
         group = TalkGroup(
             name="Pair", members=[TalkGroupMember(talk_code="ZQ-001"), TalkGroupMember(talk_code="ZQ-002")]
         )
         session.add(group)
-        session.flush()
+        await session.flush()
 
-        session.delete(group)
-        session.flush()
+        await session.delete(group)
+        await session.flush()
 
-        assert session.scalar(select(func.count()).select_from(TalkGroupMember)) == 0
+        assert await session.scalar(select(func.count()).select_from(TalkGroupMember)) == 0
 
 
 class TestCreate:

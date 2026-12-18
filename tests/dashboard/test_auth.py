@@ -112,6 +112,25 @@ class TestPassword:
         for response in (right, missing, wrong, refused):
             assert response.headers["cache-control"] == "no-store"
 
+    def test_a_422_a_404_and_a_403_say_not_to_cache_them_too(self, make_client: Callable[..., TestClient]) -> None:
+        client = make_client()
+        login = basic_auth(DASHBOARD_PASSWORD)
+        same_origin = {"Origin": "https://testserver"}
+
+        bad_query = client.get("/dashboard?sort=x", headers=login)
+        no_such_group = client.post("/dashboard/groups/9/delete", headers={**login, **same_origin})
+        no_origin = client.post("/dashboard/groups", headers=login)
+        no_such_page = client.get("/dashboard/nope", headers=login)
+
+        assert [r.status_code for r in (bad_query, no_such_group, no_origin, no_such_page)] == [422, 404, 403, 404]
+        for response in (bad_query, no_such_group, no_origin, no_such_page):
+            assert response.headers["cache-control"] == "no-store"
+
+    def test_pages_outside_the_dashboard_are_left_alone(self, make_client: Callable[..., TestClient]) -> None:
+        response = make_client().get("/health")
+
+        assert "cache-control" not in response.headers
+
 
 class TestFailureLimit:
     """An address gets 10 wrong passwords a minute, and then nothing, even the right one."""

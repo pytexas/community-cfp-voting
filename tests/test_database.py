@@ -13,7 +13,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import func, inspect, select
-from sqlalchemy.exc import StatementError
+from sqlalchemy.exc import OperationalError, StatementError
 from sqlalchemy.orm import Session
 
 from cfp_voting.dashboard.models import TalkGroup, TalkGroupMember
@@ -21,10 +21,12 @@ from cfp_voting.database import Base, create_database_engine
 from cfp_voting.voting.models import CardKind, Vote, Voter, VoteValue
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
+    from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.orm import sessionmaker
 
+    from cfp_voting.database import Database
     from tests.conftest import Clock
 
 REPO_ROOT = Path(__file__).parents[1]
@@ -66,30 +68,47 @@ class TestUtcDateTime:
         assert loaded.created_at.utcoffset() == timedelta(0)
         assert loaded.created_at.hour == 15
 
-    def test_naive_datetime_is_refused(self, session: Session, clock: Clock) -> None:
+    async def test_naive_datetime_is_refused(self, session: AsyncSession, clock: Clock) -> None:
         """Saving a time with no UTC offset raises, so a local time is never stored by mistake."""
         session.add(
             Voter(token_hash="a" * 64, card_order=[], created_at=datetime(2027, 3, 1, 9, 0), last_seen_at=clock.now())
         )
 
         with pytest.raises(StatementError, match="UTC offset"):
-            session.flush()
+            await session.flush()
 
 
 class TestEngine:
     """The engine's connection and transaction behavior."""
 
-    def test_writes_go_through_the_write_ahead_log(
-        self, session: Session, make_voter: Callable[..., Voter], database_path: Path
+    async def test_writes_go_through_the_write_ahead_log(
+        self, session: AsyncSession, make_voter: Callable[..., Awaitable[Voter]], database_path: Path
     ) -> None:
         """Connections run in WAL mode, so a write leaves a -wal file beside the database."""
-        make_voter(session)
-        session.commit()
+        await make_voter(session)
+        await session.commit()
 
         assert database_path.with_name(f"{database_path.name}-wal").exists()
 
+    async def test_a_read_session_refuses_to_write(
+        self, database: Database, make_voter: Callable[..., Awaitable[Voter]]
+    ) -> None:
+        """A route that takes a read session cannot save a change by accident: the database refuses it."""
+        async with database.read_session() as reader:
+            with pytest.raises(OperationalError, match="readonly"):
+                await make_voter(reader)
+
+    async def test_a_read_session_does_not_see_the_write_lock(
+        self, database: Database, make_voter: Callable[..., Awaitable[Voter]]
+    ) -> None:
+        """A reader answers while a writer holds the write lock, because a read begins without taking it."""
+        async with database.write_session() as writer:
+            await make_voter(writer)
+            async with database.read_session() as reader:
+                assert await reader.scalar(select(func.count()).select_from(Voter)) == 0
+
     def test_two_threads_reading_then_writing_one_voter_both_succeed(
-        self, session_factory: sessionmaker[Session], make_voter: Callable[..., Voter]
+        self, session_factory: sessionmaker[Session], seed_voter: Callable[..., Voter]
     ) -> None:
         """Two read-then-write transactions on one voter run one after the other, with no lock error.
 
@@ -97,7 +116,7 @@ class TestEngine:
         first holds its place. A file database is used because an in-memory one hides lock errors.
         """
         with session_factory() as setup:
-            voter_id = make_voter(setup).id
+            voter_id = seed_voter(setup).id
             setup.commit()
 
         first_has_read = threading.Event()

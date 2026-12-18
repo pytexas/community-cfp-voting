@@ -11,12 +11,12 @@ from cfp_voting.voting.models import CardKind, FlagReason, Vote, Voter, VoteValu
 from tests.conftest import START_TIME
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     import pytest
     from sqlalchemy import Connection, Engine
     from sqlalchemy.engine.interfaces import DBAPICursor, ExecutionContext
-    from sqlalchemy.orm import Session
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from cfp_voting.content.models import Content
 
@@ -44,51 +44,54 @@ def closed_content(make_content: Callable[..., Content], days: int = 7) -> Conte
 class TestDeleteExpiredIpHashes:
     """Address hashes are cleared 7 days after voting closes, and nothing else changes."""
 
-    def test_nothing_is_deleted_before_closing_plus_the_delay(
-        self, session: Session, make_content: Callable[..., Content], make_voter: Callable[..., Voter]
+    async def test_nothing_is_deleted_before_closing_plus_the_delay(
+        self, session: AsyncSession, make_content: Callable[..., Content], make_voter: Callable[..., Awaitable[Voter]]
     ) -> None:
         """One second early is still early."""
-        voter = make_voter(session, ip_hash=HASH)
+        voter = await make_voter(session, ip_hash=HASH)
 
-        cleared = delete_expired_ip_hashes(
+        cleared = await delete_expired_ip_hashes(
             session, closed_content(make_content).config, DELETE_AT - timedelta(seconds=1)
         )
 
         assert cleared == 0
         assert voter.ip_hash == HASH
 
-    def test_at_that_moment_every_hash_becomes_empty(
-        self, session: Session, make_content: Callable[..., Content], make_voter: Callable[..., Voter]
+    async def test_at_that_moment_every_hash_becomes_empty(
+        self, session: AsyncSession, make_content: Callable[..., Content], make_voter: Callable[..., Awaitable[Voter]]
     ) -> None:
         """The deadline itself is the first moment they go."""
-        voters = [make_voter(session, ip_hash=HASH) for _voter in range(3)]
-        voters.append(make_voter(session, ip_hash="b" * 64))
+        voters = [await make_voter(session, ip_hash=HASH) for _voter in range(3)]
+        voters.append(await make_voter(session, ip_hash="b" * 64))
 
-        cleared = delete_expired_ip_hashes(session, closed_content(make_content).config, DELETE_AT)
-        session.commit()
+        cleared = await delete_expired_ip_hashes(session, closed_content(make_content).config, DELETE_AT)
+        await session.commit()
 
         assert cleared == 4
         assert all(voter.ip_hash is None for voter in voters)
-        assert not session.scalars(select(Voter).where(Voter.ip_hash.is_not(None))).all()
+        assert not (await session.scalars(select(Voter).where(Voter.ip_hash.is_not(None)))).all()
 
-    def test_the_delay_comes_from_the_config(
-        self, session: Session, make_content: Callable[..., Content], make_voter: Callable[..., Voter]
+    async def test_the_delay_comes_from_the_config(
+        self, session: AsyncSession, make_content: Callable[..., Content], make_voter: Callable[..., Awaitable[Voter]]
     ) -> None:
         """Three days means three days."""
-        voter = make_voter(session, ip_hash=HASH)
+        voter = await make_voter(session, ip_hash=HASH)
         content = closed_content(make_content, days=3)
 
         assert (
-            delete_expired_ip_hashes(session, content.config, CLOSES_AT + timedelta(days=3) - timedelta(seconds=1)) == 0
+            await delete_expired_ip_hashes(
+                session, content.config, CLOSES_AT + timedelta(days=3) - timedelta(seconds=1)
+            )
+            == 0
         )
-        assert delete_expired_ip_hashes(session, content.config, CLOSES_AT + timedelta(days=3)) == 1
+        assert await delete_expired_ip_hashes(session, content.config, CLOSES_AT + timedelta(days=3)) == 1
         assert voter.ip_hash is None
 
-    def test_flags_votes_and_voters_stay(
-        self, session: Session, make_content: Callable[..., Content], make_voter: Callable[..., Voter]
+    async def test_flags_votes_and_voters_stay(
+        self, session: AsyncSession, make_content: Callable[..., Content], make_voter: Callable[..., Awaitable[Voter]]
     ) -> None:
         """Only the hash goes."""
-        voter = make_voter(session, ip_hash=HASH)
+        voter = await make_voter(session, ip_hash=HASH)
         voter.flag_reason = FlagReason.SHARED_IP
         session.add(
             Vote(
@@ -100,37 +103,37 @@ class TestDeleteExpiredIpHashes:
                 updated_at=START_TIME,
             )
         )
-        session.commit()
+        await session.commit()
 
-        delete_expired_ip_hashes(session, closed_content(make_content).config, DELETE_AT)
-        session.commit()
+        await delete_expired_ip_hashes(session, closed_content(make_content).config, DELETE_AT)
+        await session.commit()
 
-        assert session.scalars(select(Voter)).one().flag_reason is FlagReason.SHARED_IP
-        assert len(session.scalars(select(Vote)).all()) == 1
+        assert (await session.scalars(select(Voter))).one().flag_reason is FlagReason.SHARED_IP
+        assert len((await session.scalars(select(Vote))).all()) == 1
 
-    def test_nothing_is_deleted_when_closes_at_is_blank(
-        self, session: Session, make_content: Callable[..., Content], make_voter: Callable[..., Voter]
+    async def test_nothing_is_deleted_when_closes_at_is_blank(
+        self, session: AsyncSession, make_content: Callable[..., Content], make_voter: Callable[..., Awaitable[Voter]]
     ) -> None:
         """Voting that never closes never expires."""
-        voter = make_voter(session, ip_hash=HASH)
+        voter = await make_voter(session, ip_hash=HASH)
 
-        cleared = delete_expired_ip_hashes(session, make_content().config, DELETE_AT + timedelta(days=3650))
+        cleared = await delete_expired_ip_hashes(session, make_content().config, DELETE_AT + timedelta(days=3650))
 
         assert cleared == 0
         assert voter.ip_hash == HASH
 
-    def test_running_it_twice_is_harmless_and_the_second_run_changes_no_rows(
+    async def test_running_it_twice_is_harmless_and_the_second_run_changes_no_rows(
         self,
-        session: Session,
+        session: AsyncSession,
         engine: Engine,
         make_content: Callable[..., Content],
-        make_voter: Callable[..., Voter],
+        make_voter: Callable[..., Awaitable[Voter]],
     ) -> None:
         """The second run clears nothing and sends no UPDATE at all."""
-        make_voter(session, ip_hash=HASH)
+        await make_voter(session, ip_hash=HASH)
         content = closed_content(make_content)
-        assert delete_expired_ip_hashes(session, content.config, DELETE_AT) == 1
-        session.commit()
+        assert await delete_expired_ip_hashes(session, content.config, DELETE_AT) == 1
+        await session.commit()
         statements: list[str] = []
 
         @event.listens_for(engine, "before_cursor_execute")
@@ -154,25 +157,25 @@ class TestDeleteExpiredIpHashes:
             """
             statements.append(statement)
 
-        cleared = delete_expired_ip_hashes(session, content.config, DELETE_AT + timedelta(days=1))
+        cleared = await delete_expired_ip_hashes(session, content.config, DELETE_AT + timedelta(days=1))
 
         assert cleared == 0
         assert not [statement for statement in statements if statement.lstrip().upper().startswith("UPDATE")]
 
-    def test_the_count_is_logged_only_when_it_is_above_zero_and_never_the_hash(
+    async def test_the_count_is_logged_only_when_it_is_above_zero_and_never_the_hash(
         self,
-        session: Session,
+        session: AsyncSession,
         make_content: Callable[..., Content],
-        make_voter: Callable[..., Voter],
+        make_voter: Callable[..., Awaitable[Voter]],
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """A clean run is silent, and a real one says how many."""
-        make_voter(session, ip_hash=HASH)
+        await make_voter(session, ip_hash=HASH)
         content = closed_content(make_content)
 
         with caplog.at_level(logging.INFO):
-            delete_expired_ip_hashes(session, content.config, DELETE_AT)
-            delete_expired_ip_hashes(session, content.config, DELETE_AT)
+            await delete_expired_ip_hashes(session, content.config, DELETE_AT)
+            await delete_expired_ip_hashes(session, content.config, DELETE_AT)
 
         assert len(caplog.records) == 1
         assert "1" in caplog.text

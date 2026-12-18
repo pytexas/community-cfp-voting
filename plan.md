@@ -13,12 +13,19 @@ todo.md tracks progress, one checkbox per step.
 These decisions apply to every step.
 
 - The package is `cfp_voting` under `src/`, grouped by feature: `content`, `abuse`, `voting`, `results`, `dashboard`, `reports`.
-- Services take a SQLAlchemy `Session`, loaded content, and the current time as arguments, and never import FastAPI.
+- Services are `async def` functions that take a SQLAlchemy `AsyncSession`, loaded content, and the current time as arguments, and never import FastAPI.
 - `create_app(settings, clock)` in `src/cfp_voting/app.py` builds the app, so tests control the time.
 - Talk codes never reach a voter's browser.
   A voter sees a talk as `t-` plus the first 16 hex characters of an HMAC of its code, and a question as `q-` plus its ID.
 - The number of talks a voter has "passed" is the number of active talks they have voted on or skipped.
-- Routes are plain `def` functions, because SQLite and WeasyPrint both block.
+- The app is async from the socket to the database, so one process serves many connections and a slow client waits in the event loop, not in a thread.
+  Routes and dependencies are `async def`, and the database is SQLAlchemy's async engine on the aiosqlite driver.
+  A request gets one session and one transaction: a read session for a route that changes nothing, a write session (which begins with `BEGIN IMMEDIATE`) for any route that writes, including a page that only records when the voter was last seen.
+  The two kinds have separate connection pools, and the read engine's connections are query-only, so a read route cannot write by accident.
+  The pools set what bounds the database work: one write connection, because SQLite has one writer, and eight read connections.
+  A request that finds its pool empty waits up to 30 seconds in the event loop, so a burst waits and does not fail.
+- WeasyPrint blocks and holds the interpreter, so a report renders in a worker thread, with no database connection held, and one report at a time.
+  A report that waits for its turn waits in the event loop.
 - The only SQL text allowed is the connection PRAGMAs and `BEGIN IMMEDIATE` in `database.py`; everything else uses the ORM.
 
 ## Section 1: Foundation
@@ -49,7 +56,7 @@ These decisions apply to every step.
 3. Do the work:
    - Write `3.14` to .python-version, so uv does not pick a newer Python
    - Create pyproject.toml from the canonical block: name `cfp-voting`, `requires-python = ">=3.14"`, src layout, hatchling
-   - Add dependencies with `uv add`: fastapi, uvicorn, sqlalchemy, alembic, jinja2, pydantic-settings, python-multipart, markdown-it-py, weasyprint, tzdata
+   - Add dependencies with `uv add`: fastapi, uvicorn, sqlalchemy (with its asyncio extra), aiosqlite, alembic, jinja2, pydantic-settings, python-multipart, markdown-it-py, weasyprint, tzdata
    - Add dev dependencies with `uv add --dev`: ruff, mypy, pytest, pytest-cov, pytest-playwright, httpx2, pypdf
    - Set `artifacts = ["src/cfp_voting/static/generated/**"]` under `[tool.hatch.build.targets.wheel]`, because that folder is gitignored and hatchling would otherwise leave it out
    - Create an empty src/cfp_voting/__init__.py and tests/__init__.py
@@ -168,7 +175,7 @@ These decisions apply to every step.
 
 2. GREEN: Write MINIMAL code to make tests pass:
    - Create src/cfp_voting/database.py: the declarative Base, a UtcDateTime type, and create_database_engine(path)
-   - On connect set isolation_level to None, WAL mode, foreign keys on, and a 5 second busy timeout; on begin, issue BEGIN IMMEDIATE; comment why this is the one place that uses SQL text
+   - On connect set isolation_level to None, WAL mode, foreign keys on, and a 5 second busy timeout; on begin, issue BEGIN IMMEDIATE for a writing engine and plain BEGIN for the read engine, whose connections are query-only; comment why this is the one place that uses SQL text
    - Create src/cfp_voting/voting/models.py: Voter (id, token_hash, ip_hash nullable, flag_reason nullable, card_order JSON, position, created_at, last_seen_at) and Vote (id, voter_id, card_kind, card_id, value, created_at, updated_at), with the unique constraint
    - Use enums for card kind (talk, question), vote value (yes, no, super, skip), and flag reason (shared_ip, speed)
    - Create alembic.ini, src/cfp_voting/migrations/env.py, and the first migration, reading the path from Settings

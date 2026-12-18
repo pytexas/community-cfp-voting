@@ -5,48 +5,59 @@ import secrets
 from typing import TYPE_CHECKING
 
 from fastapi import Request  # noqa: TC002  (FastAPI reads the dependency annotations at runtime)
-from fastapi.routing import APIRoute
-from starlette.responses import Response  # noqa: TC002  (the return type of the wrapped handler)
+from starlette.datastructures import MutableHeaders
 
 from cfp_voting.dependencies import ContextDep, IpHashDep, NowDep  # noqa: TC001  (FastAPI reads them at runtime)
 from cfp_voting.errors import ApiError, ErrorOut, rate_limit_error
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 CHALLENGE = 'Basic realm="PyTexas Dashboard", charset="UTF-8"'
-NO_STORE = {"Cache-Control": "no-store"}
+DASHBOARD_PREFIX = "/dashboard"
 
 
-class NoStoreRoute(APIRoute):
-    """A route whose every response says not to be stored by a cache.
+class NoStoreMiddleware:
+    """Mark every answer under /dashboard with Cache-Control: no-store, except the plain 500.
 
-    The dashboard router uses it, so a page, a CSV, or a PDF added later is covered. Refusals are
-    raised as errors and carry the same header themselves (see organizer_only).
+    It is one place for every answer: a page, a CSV, a PDF, and also a refusal, a missing page,
+    and a bad query. It sits outside the other middleware, so a rate-limit refusal is marked too.
+    The one answer it cannot mark is the plain 500 for an unexpected error: Starlette makes that
+    one outside all added middleware, and its body holds no results.
     """
 
-    def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
-        """Wrap the normal handler to add Cache-Control: no-store.
+    def __init__(self, app: ASGIApp) -> None:
+        """Keep the app to wrap.
 
-        Returns:
-            The handler FastAPI calls for this route.
+        Args:
+            app: The app to wrap.
         """
-        handler = super().get_route_handler()
+        self.app = app
 
-        async def add_header(request: Request) -> Response:
-            """Run the route and mark its response.
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass the request on, and add the header to the response start when the path is the dashboard's.
+
+        Args:
+            scope: The ASGI scope.
+            receive: The ASGI receive callable.
+            send: The ASGI send callable.
+        """
+        path = scope.get("path", "")
+        if scope["type"] != "http" or not (path == DASHBOARD_PREFIX or path.startswith(f"{DASHBOARD_PREFIX}/")):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_marked(message: Message) -> None:
+            """Add the header to the first message of the response.
 
             Args:
-                request: The request.
-
-            Returns:
-                The route's response, with Cache-Control set.
+                message: The ASGI message to send.
             """
-            response = await handler(request)
-            response.headers.update(NO_STORE)
-            return response
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
 
-        return add_header
+        await self.app(scope, receive, send_marked)
 
 
 def read_password(authorization: str | None) -> str | None:
@@ -76,11 +87,10 @@ def read_password(authorization: str | None) -> str | None:
     return password if colon else None
 
 
-def organizer_only(request: Request, context: ContextDep, now: NowDep, ip_hash: IpHashDep) -> None:
+async def organizer_only(request: Request, context: ContextDep, now: NowDep, ip_hash: IpHashDep) -> None:
     """Let a request through only with the dashboard password. Every dashboard route depends on this.
 
-    The router carries this dependency, so a route added to it cannot skip the check. The refusals
-    say not to be stored by a cache, as NoStoreRoute makes every other answer say.
+    The router carries this dependency, so a route added to it cannot skip the check.
 
     The limiter counts only wrong passwords, per address hash, and the limit is checked before the
     password is. Once an address is over the limit it gets 429 with Retry-After even when its next
@@ -102,7 +112,7 @@ def organizer_only(request: Request, context: ContextDep, now: NowDep, ip_hash: 
     """
     wait = context.dashboard_limiter.peek(ip_hash, now)
     if wait is not None:
-        raise rate_limit_error(wait, NO_STORE)
+        raise rate_limit_error(wait)
 
     # compare_digest takes bytes, because it refuses text that is not ASCII.
     password = read_password(request.headers.get("authorization"))
@@ -112,4 +122,4 @@ def organizer_only(request: Request, context: ContextDep, now: NowDep, ip_hash: 
 
     if password is not None:
         context.dashboard_limiter.check(ip_hash, now)
-    raise ApiError(401, ErrorOut(error="unauthorized"), {"WWW-Authenticate": CHALLENGE, **NO_STORE})
+    raise ApiError(401, ErrorOut(error="unauthorized"), {"WWW-Authenticate": CHALLENGE})

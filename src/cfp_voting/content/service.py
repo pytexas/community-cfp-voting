@@ -46,10 +46,32 @@ def describe_errors(error: ValidationError, prefix: str) -> str:
                 detail = "required field is missing; add it"
             case "timezone_aware":
                 detail = "needs a UTC offset such as -05:00 or Z"
+            case "string_pattern_mismatch":
+                detail = "may hold only letters, digits, hyphens, and underscores"
             case _:
                 detail = problem["msg"].removeprefix("Value error, ")
         lines.append(f"{field_label}: {detail}")
     return "; ".join(lines)
+
+
+def read_text(path: Path) -> str:
+    """Read a content file as UTF-8.
+
+    Args:
+        path: The file to read.
+
+    Returns:
+        The file's text.
+
+    Raises:
+        ContentError: When the file cannot be read or is not UTF-8.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ContentError(f"{path}: cannot read the file; check the path") from error
+    except UnicodeDecodeError as error:
+        raise ContentError(f"{path}: not UTF-8 text; save the file as UTF-8") from error
 
 
 def load_talks(talks_path: Path) -> list[Talk]:
@@ -62,13 +84,11 @@ def load_talks(talks_path: Path) -> list[Talk]:
         The talks in file order.
 
     Raises:
-        ContentError: When the file is unreadable, is not a list of talk objects, holds a field a
+        ContentError: When the file is unreadable, is not UTF-8, is not a list of talk objects, holds a field a
             talk does not have, or repeats a talk code.
     """
     try:
-        entries = json.loads(talks_path.read_text(encoding="utf-8"))
-    except OSError as error:
-        raise ContentError(f"{talks_path}: cannot read the file; check the path") from error
+        entries = json.loads(read_text(talks_path))
     except json.JSONDecodeError as error:
         raise ContentError(
             f"{talks_path}: not valid JSON ({error.msg}, line {error.lineno}); fix the syntax"
@@ -105,13 +125,11 @@ def load_config(config_path: Path) -> VotingConfig:
         The voting config, with defaults for settings left out.
 
     Raises:
-        ContentError: When the file is unreadable, is not valid TOML, has an unknown key, has a time
+        ContentError: When the file is unreadable, is not UTF-8, is not valid TOML, has an unknown key, has a time
             without a UTC offset, has a closes_at that is not after opens_at, or repeats a question ID.
     """
     try:
-        raw_config = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except OSError as error:
-        raise ContentError(f"{config_path}: cannot read the file; check the path") from error
+        raw_config = tomllib.loads(read_text(config_path))
     except tomllib.TOMLDecodeError as error:
         raise ContentError(f"{config_path.name}: not valid TOML ({error}); fix the syntax") from error
 

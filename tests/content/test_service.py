@@ -180,6 +180,31 @@ class TestLoadConfig:
         with pytest.raises(ContentError, match=r"questions.*entry 1.*extra_note"):
             load_content(write_talks(valid_talks()), write_config(config_text))
 
+    @pytest.mark.parametrize("question_id", ["a/b", "a%2Fb", "a b", "a?b", "a#b", "é", "a.b"])
+    def test_question_id_that_would_break_a_web_address_is_refused(
+        self, write_talks: WriteTalks, write_config: WriteConfig, question_id: str
+    ) -> None:
+        """A question id is part of a vote's address, so only letters, digits, hyphens, and underscores pass."""
+        config_text = f'[[questions]]\nid = "{question_id}"\ntext = "Q"\nafter = 0\n'
+
+        with pytest.raises(ContentError, match=r"questions, entry 1, id: .*letters, digits, hyphens, and underscores"):
+            load_content(write_talks(valid_talks()), write_config(config_text))
+
+    def test_question_id_of_letters_digits_hyphens_and_underscores_loads(
+        self, write_talks: WriteTalks, write_config: WriteConfig
+    ) -> None:
+        """The ids the example file uses are allowed."""
+        config_text = '[[questions]]\nid = "First_timer-2"\ntext = "Q"\nafter = 0\n'
+
+        content = load_content(write_talks(valid_talks()), write_config(config_text))
+
+        assert content.config.questions[0].id == "First_timer-2"
+
+    def test_zero_super_votes_is_refused(self, write_talks: WriteTalks, write_config: WriteConfig) -> None:
+        """With no Can't miss it votes, the swap dialog would have nothing to offer."""
+        with pytest.raises(ContentError, match=r"config\.toml, super_votes"):
+            load_content(write_talks(valid_talks()), write_config("super_votes = 0\n"))
+
 
 class TestLoadFiles:
     """Reading the files from disk."""
@@ -206,3 +231,18 @@ class TestLoadFiles:
 
         with pytest.raises(ContentError, match=r"config\.toml"):
             load_content(write_talks(valid_talks()), write_config("this is = = not toml"))
+
+    def test_files_that_are_not_utf8_are_refused_with_their_names(
+        self, tmp_path: Path, write_talks: WriteTalks, write_config: WriteConfig
+    ) -> None:
+        """A Latin-1 file raises ContentError that names the file and says to save it as UTF-8."""
+        latin_talks = tmp_path / "latin.json"
+        latin_talks.write_bytes('[{"code": "T-1", "title": "Caf\u00e9", "description": "x"}]'.encode("latin-1"))
+        latin_config = tmp_path / "latin.toml"
+        latin_config.write_bytes('[[questions]]\nid = "a"\ntext = "Caf\u00e9"\nafter = 0\n'.encode("latin-1"))
+
+        with pytest.raises(ContentError, match=r"latin\.json.*UTF-8"):
+            load_content(latin_talks, write_config(""))
+
+        with pytest.raises(ContentError, match=r"latin\.toml.*UTF-8"):
+            load_content(write_talks(valid_talks()), latin_config)

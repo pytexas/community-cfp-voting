@@ -56,17 +56,16 @@ async def handle_api_error(request: Request, error: ApiError) -> JSONResponse:
     return JSONResponse(error.body.model_dump(mode="json"), status_code=error.status_code, headers=error.headers)
 
 
-def rate_limit_error(wait: int, extra_headers: dict[str, str] | None = None) -> ApiError:
+def rate_limit_error(wait: int) -> ApiError:
     """Build the refusal for a request over a limit.
 
     Args:
         wait: The whole seconds until the next request would be allowed.
-        extra_headers: More headers for the response, or None.
 
     Returns:
         A 429 error with the body {"error": "rate_limited"} and a Retry-After header.
     """
-    return ApiError(429, ErrorOut(error="rate_limited"), {"Retry-After": str(wait), **(extra_headers or {})})
+    return ApiError(429, ErrorOut(error="rate_limited"), {"Retry-After": str(wait)})
 
 
 def rate_limited_page(request: Request, templates: Jinja2Templates, wait: int) -> Response:

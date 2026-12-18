@@ -1,12 +1,12 @@
 """The voter pages, Start, and the voting API."""
 
-from collections.abc import Callable  # noqa: TC003  (read by voter_page's annotations)
+from collections.abc import Awaitable, Callable  # noqa: TC003  (read by voter_page's annotations)
 from datetime import datetime  # noqa: TC003  (FastAPI reads the route annotations at runtime)
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response  # noqa: TC002  (FastAPI reads route annotations)
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy.orm import Session  # noqa: TC002  (FastAPI reads the route annotations at runtime)
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  (FastAPI reads the route annotations at runtime)
 
 from cfp_voting.content.models import VotingStatus
 from cfp_voting.content.service import format_central, voting_status
@@ -17,8 +17,8 @@ from cfp_voting.dependencies import (
     ContextDep,
     IpHashDep,
     NowDep,
-    SessionDep,
     VoteVoter,
+    WriteSession,
     find_cookie_voter,
     require_same_origin,
 )
@@ -98,13 +98,13 @@ def window_page(request: Request, context: AppContext, now: datetime, status_cod
     return context.templates.TemplateResponse(request, "closed.html", status_code=status_code)
 
 
-def voter_page(
+async def voter_page(
     request: Request,
     context: AppContext,
-    session: Session,
+    session: AsyncSession,
     now: datetime,
     template: str,
-    page_data: Callable[[Voter], dict[str, object]] | None = None,
+    page_data: Callable[[Voter], Awaitable[dict[str, object]]] | None = None,
 ) -> Response:
     """Build a page that needs a voter.
 
@@ -122,14 +122,15 @@ def voter_page(
     """
     if (page := window_page(request, context, now)) is not None:
         return page
-    voter = find_cookie_voter(request, session, context.content, now)
+    voter = await find_cookie_voter(request, session, context.content, now)
     if voter is None:
         return RedirectResponse("/", status_code=303)
-    return context.templates.TemplateResponse(request, template, {} if page_data is None else page_data(voter))
+    template_data = {} if page_data is None else await page_data(voter)
+    return context.templates.TemplateResponse(request, template, template_data)
 
 
 @router.get("/")
-def start_page(request: Request, context: ContextDep, session: SessionDep, now: NowDep) -> Response:
+async def start_page(request: Request, context: ContextDep, session: WriteSession, now: NowDep) -> Response:
     """Show the start page, or send a returning voter to the deck.
 
     A page view never sets a cookie, so a link preview does not create a voter.
@@ -146,17 +147,17 @@ def start_page(request: Request, context: ContextDep, session: SessionDep, now: 
     """
     if (page := window_page(request, context, now)) is not None:
         return page
-    if find_cookie_voter(request, session, context.content, now) is not None:
+    if await find_cookie_voter(request, session, context.content, now) is not None:
         return RedirectResponse("/vote", status_code=303)
     return context.templates.TemplateResponse(request, "start.html")
 
 
 @router.post("/start")
-def start(
+async def start(
     request: Request,
     _origin: Annotated[None, Depends(require_same_origin)],
     context: ContextDep,
-    session: SessionDep,
+    session: WriteSession,
     now: NowDep,
     ip_hash: IpHashDep,
 ) -> Response:
@@ -180,19 +181,19 @@ def start(
     """
     if (page := window_page(request, context, now, status_code=403)) is not None:
         return page
-    if find_cookie_voter(request, session, context.content, now) is not None:
+    if await find_cookie_voter(request, session, context.content, now) is not None:
         return RedirectResponse("/vote", status_code=303)
     if (wait := context.start_limiter.check(ip_hash, now)) is not None:
         return rate_limited_page(request, context.templates, wait)
 
-    _voter, token = start_voter(session, context.content, now, context.rng, ip_hash)
+    _voter, token = await start_voter(session, context.content, now, context.rng, ip_hash)
     response = RedirectResponse("/vote", status_code=303)
     set_voter_cookie(response, token, context, now)
     return response
 
 
 @router.get("/vote")
-def vote_page(request: Request, context: ContextDep, session: SessionDep, now: NowDep) -> Response:
+async def vote_page(request: Request, context: ContextDep, session: WriteSession, now: NowDep) -> Response:
     """Show the deck page.
 
     Args:
@@ -205,12 +206,12 @@ def vote_page(request: Request, context: ContextDep, session: SessionDep, now: N
         The deck page, the window page outside the window, or a redirect to / without a voter.
         Status codes: 200, 303.
     """
-    return voter_page(request, context, session, now, "vote.html")
+    return await voter_page(request, context, session, now, "vote.html")
 
 
 @router.get("/review")
-def review_page(
-    request: Request, context: ContextDep, session: SessionDep, now: NowDep, value: VoteValue | None = None
+async def review_page(
+    request: Request, context: ContextDep, session: WriteSession, now: NowDep, value: VoteValue | None = None
 ) -> Response:
     """Show the voter's votes, each with controls to change it.
 
@@ -228,7 +229,7 @@ def review_page(
         Status codes: 200, 303, 422 (an unknown filter).
     """
 
-    def review_data(voter: Voter) -> dict[str, object]:
+    async def review_data(voter: Voter) -> dict[str, object]:
         """List what the page shows for one voter.
 
         Args:
@@ -238,15 +239,15 @@ def review_page(
             The votes to list, the choices for each kind of card, the filter in use, and how many
             "Can't miss it" votes are left.
         """
-        items = list_votes(session, context.content, context.lookup, voter, value)
-        picks_left = deck_state(session, context.content, context.lookup, voter).super_votes_left
+        items = await list_votes(session, context.content, context.lookup, voter, value)
+        picks_left = (await deck_state(session, context.content, context.lookup, voter)).super_votes_left
         return {"items": items, "choices": CHOICES, "selected": value, "super_votes_left": picks_left}
 
-    return voter_page(request, context, session, now, "review.html", review_data)
+    return await voter_page(request, context, session, now, "review.html", review_data)
 
 
 @router.get("/privacy")
-def privacy_page(request: Request, context: ContextDep) -> Response:
+async def privacy_page(request: Request, context: ContextDep) -> Response:
     """Show the privacy note, which needs no cookie and works in every voting window.
 
     Args:
@@ -270,7 +271,7 @@ def privacy_page(request: Request, context: ContextDep) -> Response:
     )
 
 
-def vote_error(error: VoteError, session: Session, context: AppContext, voter: Voter) -> ApiError:
+async def vote_error(error: VoteError, session: AsyncSession, context: AppContext, voter: Voter) -> ApiError:
     """Map a refused vote to its response.
 
     This is the one place that decides which status each refusal gets. A question has no skip,
@@ -291,12 +292,12 @@ def vote_error(error: VoteError, session: Session, context: AppContext, voter: V
         case ValueNotAllowedError():
             return ApiError(422, ErrorOut(error="value_not_allowed"))
         case CardNotCurrentError():
-            state = deck_state(session, context.content, context.lookup, voter)
+            state = await deck_state(session, context.content, context.lookup, voter)
             body = CardNotCurrentOut(error="card_not_current", state=DeckOut.from_state(state, context.content))
             return ApiError(409, body)
         case SuperVotesSpentError():
             picks = [PickOut(id=card.public_id, title=card.title) for card in error.picks]
-            state = deck_state(session, context.content, context.lookup, voter)
+            state = await deck_state(session, context.content, context.lookup, voter)
             spent = SuperVotesSpentOut(
                 error="super_votes_spent", picks=picks, state=DeckOut.from_state(state, context.content)
             )
@@ -304,7 +305,7 @@ def vote_error(error: VoteError, session: Session, context: AppContext, voter: V
 
 
 @router.get("/api/deck")
-def get_deck(voter: ApiVoter, session: SessionDep, context: ContextDep) -> DeckOut:
+async def get_deck(voter: ApiVoter, session: WriteSession, context: ContextDep) -> DeckOut:
     """Return the voter's current card and counts.
 
     Args:
@@ -315,17 +316,17 @@ def get_deck(voter: ApiVoter, session: SessionDep, context: ContextDep) -> DeckO
     Returns:
         The deck state. Status codes: 200, 401 (no valid cookie), 403 (another site, or outside the voting window).
     """
-    return DeckOut.from_state(deck_state(session, context.content, context.lookup, voter), context.content)
+    return DeckOut.from_state(await deck_state(session, context.content, context.lookup, voter), context.content)
 
 
 @router.put("/api/votes/{card_id}")
-def put_vote(  # noqa: PLR0913
+async def put_vote(  # noqa: PLR0913
     card_id: str,
     body: VoteIn,
     request: Request,
     response: Response,
     voter: VoteVoter,
-    session: SessionDep,
+    session: WriteSession,
     context: ContextDep,
     now: NowDep,
 ) -> DeckOut:
@@ -350,16 +351,16 @@ def put_vote(  # noqa: PLR0913
         422 (an invalid value, or a skip on a question), 429 (over votes_per_minute, with Retry-After).
     """
     try:
-        state = record_vote(session, context.content, context.lookup, voter, card_id, body.value, now)
+        state = await record_vote(session, context.content, context.lookup, voter, card_id, body.value, now)
     except (UnknownCardError, ValueNotAllowedError, CardNotCurrentError, SuperVotesSpentError) as error:
-        raise vote_error(error, session, context, voter) from error
+        raise await vote_error(error, session, context, voter) from error
 
     set_voter_cookie(response, request.cookies[VOTER_COOKIE], context, now)
     return DeckOut.from_state(state, context.content)
 
 
 @router.post("/api/undo")
-def post_undo(voter: ApiVoter, session: SessionDep, context: ContextDep) -> DeckOut:
+async def post_undo(voter: ApiVoter, session: WriteSession, context: ContextDep) -> DeckOut:
     """Remove the voter's newest vote and return the card that comes back.
 
     Args:
@@ -371,4 +372,4 @@ def post_undo(voter: ApiVoter, session: SessionDep, context: ContextDep) -> Deck
         The deck state after the undo.
         Status codes: 200, 401 (no valid cookie), 403 (another site, or outside the voting window).
     """
-    return DeckOut.from_state(undo_last_vote(session, context.content, context.lookup, voter), context.content)
+    return DeckOut.from_state(await undo_last_vote(session, context.content, context.lookup, voter), context.content)

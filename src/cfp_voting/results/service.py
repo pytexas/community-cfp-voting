@@ -11,7 +11,7 @@ from cfp_voting.voting.models import CardKind, FlagReason, Vote, Voter, VoteValu
 from cfp_voting.voting.service import in_deck
 
 if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from cfp_voting.content.models import Content
 
@@ -52,7 +52,7 @@ def wilson_lower_bound(yes: int, total: int) -> float:
     return (centre - spread) / (1 + squared / total)
 
 
-def calculate_results(session: Session, content: Content, include_flagged: bool) -> Results:
+async def calculate_results(session: AsyncSession, content: Content, include_flagged: bool) -> Results:
     """Count the votes and rank the talks.
 
     Talks are ranked by the lower bound of the 95 percent Wilson score interval on the share of
@@ -85,11 +85,11 @@ def calculate_results(session: Session, content: Content, include_flagged: bool)
     if not include_flagged:
         answer_query = answer_query.where(Voter.flag_reason.is_(None))
     answers: defaultdict[tuple[CardKind, str], Counter[VoteValue]] = defaultdict(Counter)
-    for kind, card_id, value, number in session.execute(answer_query):
+    for kind, card_id, value, number in await session.execute(answer_query):
         answers[kind, card_id][value] = number
 
     # Count the voters who answered anything, by flag.
-    voter_rows = session.execute(
+    voter_rows = await session.execute(
         select(Voter.flag_reason, func.count(func.distinct(Voter.id)))
         .join(Vote, Vote.voter_id == Voter.id)
         .where(in_deck(content))

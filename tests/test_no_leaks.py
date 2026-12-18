@@ -55,7 +55,7 @@ RESULT_NUMBER = re.compile(rf"\b(?:{'|'.join(map(str, sorted(RESULT_NUMBERS)))})
 @pytest.fixture
 def voted_client(
     make_client: Callable[..., TestClient],
-    make_voter: Callable[..., Voter],
+    seed_voter: Callable[..., Voter],
     session_factory: sessionmaker[Session],
     clock: Clock,
 ) -> TestClient:
@@ -66,7 +66,7 @@ def voted_client(
 
     Args:
         make_client: The app factory.
-        make_voter: The voter factory.
+        seed_voter: The voter factory.
         session_factory: The factory for the test database.
         clock: The test clock, for the seeded votes' times.
 
@@ -77,7 +77,7 @@ def voted_client(
     client.post("/start", headers=SAME_ORIGIN)
     with session_factory() as session:
         for voter_index in range(OTHER_VOTERS):
-            voter = make_voter(session, card_order=TALK_CODES)
+            voter = seed_voter(session, card_order=TALK_CODES)
             session.add_all(
                 Vote(
                     voter_id=voter.id,

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from datetime import datetime
 
-    from sqlalchemy.orm import Session
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from cfp_voting.content.models import VotingConfig
 
@@ -65,7 +65,7 @@ def hash_address(address: str, key: str) -> str:
     return hmac.new(key.encode(), f"ip:{text}".encode(), hashlib.sha256).hexdigest()
 
 
-def shared_ip_flag(session: Session, ip_hash: str, limit: int) -> FlagReason | None:
+async def shared_ip_flag(session: AsyncSession, ip_hash: str, limit: int) -> FlagReason | None:
     """Decide whether a new voter on this address is one too many.
 
     The first `limit` voters per address hash count normally, so the new voter is flagged when
@@ -83,7 +83,7 @@ def shared_ip_flag(session: Session, ip_hash: str, limit: int) -> FlagReason | N
     if not ip_hash:
         return None
 
-    stored = session.scalar(select(func.count()).select_from(Voter).where(Voter.ip_hash == ip_hash)) or 0
+    stored = await session.scalar(select(func.count()).select_from(Voter).where(Voter.ip_hash == ip_hash)) or 0
     return FlagReason.SHARED_IP if stored >= limit else None
 
 
@@ -108,13 +108,26 @@ def speed_flag(vote_times: Sequence[datetime]) -> FlagReason | None:
     return FlagReason.SPEED if median(gaps) < SPEED_MAX_MEDIAN_GAP_SECONDS else None
 
 
-def delete_expired_ip_hashes(session: Session, config: VotingConfig, now: datetime) -> int:
+def retention_over(config: VotingConfig, now: datetime) -> bool:
+    """Say whether the retention period after closing is over, so address hashes are due to be cleared.
+
+    Args:
+        config: The voting config, for closes_at and delete_ip_hashes_after_days.
+        now: The current time, with a UTC offset.
+
+    Returns:
+        False when closes_at is blank, because voting never ends, else whether the period has passed.
+    """
+    return config.closes_at is not None and now >= config.closes_at + timedelta(days=config.delete_ip_hashes_after_days)
+
+
+async def delete_expired_ip_hashes(session: AsyncSession, config: VotingConfig, now: datetime) -> int:
     """Clear every voter's address hash once the retention period after closing is over.
 
     The privacy note promises this: address hashes are deleted `delete_ip_hashes_after_days`
     days after voting closes. Flags, votes, and voters stay. Nothing is deleted when
-    `closes_at` is blank, because voting never ends. The health check calls this every minute,
-    so a run with nothing to clear sends no UPDATE. The caller commits.
+    `closes_at` is blank, because voting never ends. The health check calls this every minute once
+    the period is over, so a run with nothing to clear sends no UPDATE. The caller commits.
 
     Args:
         session: The database session.
@@ -124,17 +137,15 @@ def delete_expired_ip_hashes(session: Session, config: VotingConfig, now: dateti
     Returns:
         The number of hashes cleared.
     """
-    if config.closes_at is None:
-        return 0
-    if now < config.closes_at + timedelta(days=config.delete_ip_hashes_after_days):
+    if not retention_over(config, now):
         return 0
 
     # Count first, so a run with nothing to clear sends no UPDATE.
     has_hash = Voter.ip_hash.is_not(None)
-    cleared = session.scalar(select(func.count()).select_from(Voter).where(has_hash)) or 0
+    cleared = await session.scalar(select(func.count()).select_from(Voter).where(has_hash)) or 0
     if cleared == 0:
         return 0
 
-    session.execute(update(Voter).where(has_hash).values(ip_hash=None))
+    await session.execute(update(Voter).where(has_hash).values(ip_hash=None))
     logger.info("cleared %d address hashes after voting closed", cleared)
     return cleared

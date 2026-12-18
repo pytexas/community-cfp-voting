@@ -11,7 +11,6 @@ from weasyprint import HTML  # type: ignore[import-untyped]  # WeasyPrint ships 
 from weasyprint.urls import URLFetcher  # type: ignore[import-untyped]  # same
 
 from cfp_voting.dashboard.export import CENTRAL
-from cfp_voting.dashboard.service import FLAG_LABELS, LABELS
 from cfp_voting.results.service import RANKING_EXPLANATION
 
 if TYPE_CHECKING:
@@ -99,8 +98,6 @@ def render_report(results: Results, config: VotingConfig, generated_at: datetime
         "closes": format_time(config.closes_at),
         "results": results,
         "flagged_total": sum(results.totals.flagged_voters.values()),
-        "flag_labels": FLAG_LABELS,
-        "labels": LABELS,
         "top": results.talks[:TOP_COUNT],
         "explanation": RANKING_EXPLANATION,
     }

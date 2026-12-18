@@ -6,7 +6,7 @@
 opens_at = 2027-03-01T09:00:00-06:00
 closes_at = 2027-03-15T21:00:00-05:00
 
-# "Can't miss it" votes each voter has for talks.
+# "Can't miss it" votes each voter has for talks. At least 1.
 super_votes = 5
 
 # Talks between stopping points.
@@ -24,7 +24,8 @@ requests_per_minute = 600
 starts_per_hour = 60
 dashboard_failures_per_minute = 10
 
-# Community questions, shown as cards in the deck. Each needs a unique id.
+# Community questions, shown as cards in the deck. Each needs a unique id of letters, digits,
+# hyphens, and underscores. Save this file and talks.json as UTF-8.
 # A question is due once the voter has passed `after` talks.
 # `detail` is optional and shown when the card is expanded. Markdown works.
 

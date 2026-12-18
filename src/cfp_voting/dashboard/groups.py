@@ -4,13 +4,12 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 
 from cfp_voting.dashboard.models import GROUP_NAME_LENGTH, TalkGroup, TalkGroupMember
 from cfp_voting.results.models import TalkResult  # noqa: TC001  (pydantic reads the annotations at runtime)
 
 if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from cfp_voting.content.models import Content
     from cfp_voting.results.models import Results
@@ -64,7 +63,7 @@ class GroupView(BaseModel):
     talks: list[TalkResult]
 
 
-def list_groups(session: Session, results: Results) -> list[GroupView]:
+async def list_groups(session: AsyncSession, results: Results) -> list[GroupView]:
     """Read every group with the results of its active talks.
 
     The results come from calculate_results, so a group shows the same numbers and ranks as the
@@ -79,7 +78,7 @@ def list_groups(session: Session, results: Results) -> list[GroupView]:
         The groups in the order they were made.
     """
     by_code = {talk.code: talk for talk in results.talks}
-    groups = session.scalars(select(TalkGroup).options(selectinload(TalkGroup.members)).order_by(TalkGroup.id))
+    groups = await session.scalars(select(TalkGroup).order_by(TalkGroup.id))
     return [
         GroupView(
             id=group.id,
@@ -93,7 +92,9 @@ def list_groups(session: Session, results: Results) -> list[GroupView]:
     ]
 
 
-def save_group(session: Session, content: Content, name: str, codes: list[str], group: TalkGroup | None = None) -> None:
+async def save_group(
+    session: AsyncSession, content: Content, name: str, codes: list[str], group: TalkGroup | None = None
+) -> None:
     """Make a group, or change one, after checking everything. Nothing is written when a check fails.
 
     The name is trimmed. A talk in the group already stays as it is, and only the talks that were
@@ -127,7 +128,7 @@ def save_group(session: Session, content: Content, name: str, codes: list[str], 
     own_id = None if group is None else group.id
     owners = {
         code: (group_id, group_name)
-        for code, group_id, group_name in session.execute(
+        for code, group_id, group_name in await session.execute(
             select(TalkGroupMember.talk_code, TalkGroup.id, TalkGroup.name).join(TalkGroup)
         )
     }
@@ -148,4 +149,4 @@ def save_group(session: Session, content: Content, name: str, codes: list[str], 
             target.members.remove(member)
     saved = {member.talk_code for member in target.members}
     target.members.extend(TalkGroupMember(talk_code=code) for code in chosen if code not in saved)
-    session.flush()
+    await session.flush()

@@ -31,7 +31,9 @@ function reducedMotion() {
 }
 
 const LOAD_FAILED = 'The deck could not load. Check your connection and try again.';
-const UNDO_FAILED = 'Your undo did not save. Check your connection and try again.';
+// An undo that gets no answer may still have happened, and a second one would remove another vote.
+const UNDO_UNSURE = 'Your undo may not have gone through. The deck shows where you are now.';
+const UNDO_UNSURE_OFFLINE = 'Your undo may not have gone through, and the deck could not reload. Reload the page to see where you are.';
 const SLOW_DOWN_AGAIN = 'Slow down a second, then try again.';
 
 document.addEventListener('alpine:init', () => {
@@ -108,9 +110,17 @@ document.addEventListener('alpine:init', () => {
       return this.place(value);
     },
 
-    undo() {
+    // A second undo would remove another vote, so Undo stays off until the server has sent a state. A 429 never
+    // reached a route, so that undo did not happen and Undo comes back. When an undo gets no answer, or a 5xx,
+    // the deck is read again, and that state says whether the undo happened.
+    async undo() {
       if (!this.accepting || !this.canUndo || this.paused || this.unsaved) return;
-      return this.send('/api/undo', { method: 'POST' }, UNDO_FAILED);
+      this.canUndo = false;
+      const outcome = await this.send('/api/undo', { method: 'POST' }, UNDO_UNSURE_OFFLINE);
+      if (outcome === 'refused') this.canUndo = true;
+      if (outcome !== 'unknown') return;
+      const reread = await this.send('/api/deck', {}, UNDO_UNSURE_OFFLINE);
+      this.notice = reread === 'shown' ? UNDO_UNSURE : UNDO_UNSURE_OFFLINE;
     },
 
     keepGoing() {
@@ -342,7 +352,7 @@ document.addEventListener('alpine:init', () => {
       if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
       const value = key === 'u' ? 'undo' : KEY_VALUES[key];
-      if (!value || !this.card || this.paused) return;
+      if (!value || this.paused || (!this.card && !this.finished)) return;
       if (document.activeElement && document.activeElement.closest(BLOCKING)) return;
       if (document.querySelector(OPEN_DIALOG)) return;
 
@@ -353,23 +363,25 @@ document.addEventListener('alpine:init', () => {
       }
       if (event.repeat) return;
       if (value === 'undo') this.undo();
-      else this.vote(value);
+      else if (this.card) this.vote(value);
     },
 
     // Sends one request, shows the state it returns, and keeps the current card when it fails.
+    // Returns 'shown' when the server's state was shown, 'refused' for a 429 (nothing was done), else 'unknown'.
     async send(url, options, failure) {
-      if (this.busy) return;
+      if (this.busy) return 'unknown';
       this.busy = true;
       this.notice = '';
       try {
         const response = await fetch(url, options);
         if (response.ok) {
           this.show(await response.json());
-        } else {
-          await this.explain(response, failure);
+          return 'shown';
         }
+        return await this.explain(response, failure);
       } catch (error) {
         this.notice = failure;
+        return 'unknown';
       } finally {
         this.busy = false;
         this.leaving = false;
@@ -382,13 +394,16 @@ document.addEventListener('alpine:init', () => {
         window.location.assign('/');
       } else if (response.status === 409 && body.error === 'card_not_current') {
         this.show(body.state);
+        return 'shown';
       } else if (response.status === 429) {
         this.notice = SLOW_DOWN_AGAIN;
+        return 'refused';
       } else if (response.status === 403 && body.error === 'voting_closed') {
         window.location.reload();
       } else {
         this.notice = failure;
       }
+      return 'unknown';
     },
 
     show(state) {
