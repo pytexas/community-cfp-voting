@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Vote - PyTexas 2027 Community Voting{% endblock %}
+{% block head %}
+  <script defer src="/static/votes.js"></script>
+  <script defer src="/static/deck.js"></script>
+  <script defer src="/static/generated/alpine.min.js"></script>
+{% endblock %}
+{% block body %}
+<div x-data="deck" class="deck-shell" :class="{ 'is-inline': inline, 'is-contained': contained && card && !paused }" :style="{ '--bar-height': barHeight + 'px' }">
+  <header class="deck-header">
+    <img src="/static/pytexas2027_logo.svg" alt="PyTexas 2027" class="deck-logo">
+    <p id="progress" class="deck-progress" x-text="seenLabel"></p>
+    <a href="/review" class="deck-link">Review My Votes</a>
+  </header>
+
+  <main class="deck-main">
+    <noscript>
+      <p class="notice">The voting deck needs JavaScript. Turn it on for this site and reload the page.</p>
+    </noscript>
+    <p id="notice" role="alert" class="notice" x-cloak x-show="notice" x-text="notice" :data-retry-in="retryIn"></p>
+
+    <section class="panel" x-cloak x-show="!loaded && notice">
+      <p>Nothing was lost. Your votes are saved on the server.</p>
+      <button type="button" class="btn btn-primary mt-4" x-show="!busy" @click="load()">Try again</button>
+    </section>
+
+    <article id="card" tabindex="-1" aria-labelledby="card-title" class="deck-card" x-cloak
+             x-show="card && !paused" :data-kind="card?.kind" :data-pan="cardFits ? 'none' : 'y'"
+             :class="{ 'is-leaving': leaving }" :aria-busy="busy" :data-ready="settled && !busy"
+             @click="tapCard($event)" @pointerdown="pointerDown($event)" @dragstart.prevent>
+      <p class="deck-prompt" x-text="card?.kind === 'question' ? 'Question from the organizers' : 'Would you go to this talk?'"></p>
+      <h2 id="card-title" class="deck-title">
+        <template x-if="card?.description_html">
+          <button type="button" class="deck-expand" :aria-expanded="expanded" aria-controls="card-description" x-text="card.title"></button>
+        </template>
+        <template x-if="card && !card.description_html">
+          <span x-text="card.title"></span>
+        </template>
+      </h2>
+      <p class="deck-hint" x-cloak x-show="card?.description_html" x-text="expanded ? 'Tap to hide the description' : 'Tap to read the description'"></p>
+      <div id="card-description" class="description" x-cloak x-show="expanded" x-html="card?.description_html"
+           :data-scrolls="descriptionScrolls" :data-more="moreBelow" :tabindex="descriptionScrolls ? 0 : null"
+           :role="descriptionScrolls ? 'region' : null" :aria-label="descriptionScrolls ? 'Description' : null"
+           @scroll.passive="measureDescription()"></div>
+    </article>
+
+    <p id="drag-label" class="deck-stamp" aria-hidden="true" :data-value="dragValue" x-cloak x-show="dragLabel" x-text="dragLabel"></p>
+
+    <section id="stop" class="panel" x-cloak x-show="stopPending">
+      <h2 id="stop-title" tabindex="-1" class="mb-2 text-2xl font-bold">Thank You</h2>
+      <p><span x-text="seenLabel"></span>. Your votes are saved, and you can come back on this device whenever you like.</p>
+      <p class="mt-4 flex flex-wrap items-center gap-3">
+        <button type="button" class="btn btn-primary" @click="keepGoing()">Keep going</button>
+        <button type="button" class="btn btn-quiet" @click="finishForNow()">I'm done</button>
+      </p>
+    </section>
+
+    <section id="goodbye" class="panel" x-cloak x-show="done">
+      <h2 id="goodbye-title" tabindex="-1" class="mb-2 text-2xl font-bold">Thanks for Voting</h2>
+      <p>Your votes are saved. You can come back on this device whenever you like, and the deck will pick up at the next card.</p>
+      <p class="mt-4"><a href="/review" class="deck-link">Review your votes</a></p>
+    </section>
+
+    <section id="finished" class="panel" x-cloak x-show="finished" :data-ready="settled && !busy">
+      <h2 id="finished-title" tabindex="-1" class="mb-2 text-2xl font-bold">Thank You</h2>
+      <p>You have been through every talk. The organizers use your votes as one data point when they plan the program.</p>
+      <p class="mt-4 flex flex-wrap items-center gap-3">
+        <a href="/review" class="deck-link">Review your votes</a>
+        <button type="button" class="btn btn-quiet" x-cloak x-show="canUndo" :disabled="unsaved" @click="undo()">Undo</button>
+      </p>
+    </section>
+
+    <footer class="deck-footer">
+      <a href="/privacy" class="deck-link">Privacy</a>
+    </footer>
+  </main>
+
+  <div id="actions" class="deck-actions" x-cloak x-show="card && !paused">
+    <div class="deck-choices">
+      <template x-for="choice in mainChoices" :key="choice.value">
+        <button type="button" class="btn btn-choice" :class="'btn-' + choice.value" :data-value="choice.value" @click="vote(choice.value)">
+          <span x-text="choice.label"></span>
+          <span class="btn-count" x-show="choice.value === 'super' && card.kind === 'talk'" x-text="superVotesLeft + ' left'"></span>
+        </button>
+      </template>
+    </div>
+    <div class="deck-extras">
+      <button type="button" class="btn btn-quiet" :disabled="!canUndo || unsaved" @click="undo()">Undo</button>
+      <template x-if="skipChoice">
+        <button type="button" class="btn btn-quiet" x-text="skipChoice.label" @click="vote('skip')"></button>
+      </template>
+    </div>
+  </div>
+
+  <p id="announce" role="status" class="sr-only" x-text="announcement"></p>
+</div>
+{% include "swap_dialog.html" %}
+{% endblock %}

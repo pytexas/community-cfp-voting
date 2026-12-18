@@ -1,0 +1,153 @@
+[
+  {
+    "code": "EX-001",
+    "title": "Testing Async Code Without Tears",
+    "description": "Patterns for testing coroutines with plain pytest, from fixtures to fake clocks."
+  },
+  {
+    "code": "EX-002",
+    "title": "Packaging a Small Library With uv",
+    "description": "A walk from `pyproject.toml` to a published wheel, with the **mistakes left in**.\n\nYou will see:\n\n- the build backend choice\n- version handling\n- a first upload to the test index\n\nSee [the uv docs](https://docs.astral.sh/uv/) for the commands."
+  },
+  {
+    "code": "EX-003",
+    "title": "When Dataclasses Stop Being Enough",
+    "description": "Where plain dataclasses run out and validation libraries start paying off."
+  },
+  {
+    "code": "EX-004",
+    "title": "Profiling Before You Optimize",
+    "description": "Using cProfile and a sampling profiler to find the real slow line in a web handler."
+  },
+  {
+    "code": "EX-005",
+    "title": "Type Hints for Skeptics",
+    "description": "What strict mypy catches in a real codebase, and what it costs to adopt."
+  },
+  {
+    "code": "EX-006",
+    "title": "Building a Discord Bot That Stays Up",
+    "description": "Reconnects, rate limits, and logging for a bot that runs for months."
+  },
+  {
+    "code": "EX-007",
+    "title": "SQLite Is Fine for Your Side Project",
+    "description": "Write-ahead logging, busy timeouts, and when one file is the right database."
+  },
+  {
+    "code": "EX-008",
+    "title": "A Gentle Tour of the Import System",
+    "description": "How Python finds modules, and why relative imports cause so many surprises."
+  },
+  {
+    "code": "EX-009",
+    "title": "Teaching Python to Ten-Year-Olds",
+    "description": "Lessons from a year of after-school classes, with the lesson plans."
+  },
+  {
+    "code": "EX-010",
+    "title": "Data Pipelines With Nothing but the Standard Library",
+    "description": "Generators, itertools, and csv can carry you further than you expect."
+  },
+  {
+    "code": "EX-011",
+    "title": "Getting Started With Free-Threaded Python",
+    "description": "What changes when the GIL is off, and which libraries are ready."
+  },
+  {
+    "code": "EX-012",
+    "title": "Writing Docs People Read",
+    "description": "Structure, examples, and the one page every project needs."
+  },
+  {
+    "code": "EX-013",
+    "title": "Fuzzing Your Parser With Hypothesis",
+    "description": "Property-based tests that found three bugs in a CSV reader."
+  },
+  {
+    "code": "EX-014",
+    "title": "From Notebook to Production",
+    "description": "Moving an analysis out of a notebook without rewriting it twice."
+  },
+  {
+    "code": "EX-015",
+    "title": "Async Web Apps and the Blocking Call Trap",
+    "description": "How one sync call stalls a whole event loop, and how to spot it."
+  },
+  {
+    "code": "EX-016",
+    "title": "Lightning Tour of the Standard Library",
+    "description": "Ten modules you forgot were there, each in two minutes."
+  },
+  {
+    "code": "EX-017",
+    "title": "Maintaining an Open Source Project Alone",
+    "description": "Triage, burnout, and saying no to feature requests."
+  },
+  {
+    "code": "EX-018",
+    "title": "Python in the Browser With WebAssembly",
+    "description": "What runs today, what does not, and how big the download is."
+  },
+  {
+    "code": "EX-019",
+    "title": "Accessible Web Forms in Python Apps",
+    "description": "Labels, focus order, and keyboard support, with server-rendered examples."
+  },
+  {
+    "code": "EX-020",
+    "title": "Scaling a Hobby API to Ten Thousand Users",
+    "description": "The boring changes that mattered: caching, indexes, and a bigger box."
+  },
+  {
+    "code": "EX-021",
+    "title": "Reading Other People's Code",
+    "description": "A method for entering an unfamiliar repository in under an hour."
+  },
+  {
+    "code": "EX-022",
+    "title": "Config Files Done Right",
+    "description": "TOML, environment variables, and failing fast on a typo."
+  },
+  {
+    "code": "EX-023",
+    "title": "A Beginner's Guide to Concurrency",
+    "description": "Threads, processes, and asyncio side by side, with one problem solved three ways."
+  },
+  {
+    "code": "EX-024",
+    "title": "Speeding Up Tests Without Skipping Them",
+    "description": "Fixtures, parallel runs, and fewer database round trips."
+  },
+  {
+    "code": "EX-025",
+    "title": "Building Command-Line Tools People Enjoy",
+    "description": "Good help text, sane defaults, and full-name flags."
+  },
+  {
+    "code": "EX-026",
+    "title": "Python for Hardware Tinkerers",
+    "description": "Blinking lights and reading sensors with MicroPython."
+  },
+  {
+    "code": "EX-027",
+    "title": "Logging That Helps at 3 A.M.",
+    "description": "What to log, what to leave out, and how to keep secrets out of the logs."
+  },
+  {
+    "code": "EX-028",
+    "title": "Migrating a Monolith One Module at a Time",
+    "description": "A calm, step-by-step approach with tests as the safety net."
+  },
+  {
+    "code": "EX-029",
+    "title": "Visualizing Data Without Lying",
+    "description": "Axes, color, and chart choices that keep the story honest."
+  },
+  {
+    "code": "EX-030",
+    "title": "The Talk We Pulled",
+    "description": "This one was withdrawn by its author before voting began.",
+    "withdrawn": true
+  }
+]

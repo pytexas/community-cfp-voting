@@ -1,0 +1,39 @@
+# Example settings for local development. Every setting is shown with its default.
+# Copy to config.toml and edit. An unknown key stops the app from starting.
+
+# When voting opens and closes. Each needs a UTC offset (-05:00 or Z).
+# A blank opens_at ("") keeps voting closed. A blank closes_at ("") keeps it open.
+opens_at = 2027-03-01T09:00:00-06:00
+closes_at = 2027-03-15T21:00:00-05:00
+
+# "Can't miss it" votes each voter has for talks. At least 1.
+super_votes = 5
+
+# Talks between stopping points.
+stop_every = 20
+
+# Voters per IP hash that count normally. Later ones are flagged and can still vote.
+voters_per_ip = 10
+
+# Days after closes_at before IP hashes are deleted.
+delete_ip_hashes_after_days = 7
+
+# Rate limits.
+votes_per_minute = 60
+requests_per_minute = 600
+starts_per_hour = 60
+dashboard_failures_per_minute = 10
+
+# Community questions, shown as cards in the deck. Each needs a unique id of letters, digits,
+# hyphens, and underscores. Save this file and talks.json as UTF-8.
+# Every voter answers the questions first, in the order they are listed here, before any talk.
+# `detail` is optional and shown under the question. Markdown works.
+
+[[questions]]
+id = "first-timer"
+text = "Is this your first PyTexas?"
+
+[[questions]]
+id = "workshop-day"
+text = "Would you join a hands-on workshop day before the conference?"
+detail = "A full day of **guided exercises**, with lunch included."

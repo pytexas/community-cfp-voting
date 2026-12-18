@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="mb-4 text-3xl font-bold">Help Pick the PyTexas 2027 Talks</h1>
+<p class="mb-4">You will see talk proposals one at a time, with the speakers' names removed.
+  Your votes are one data point for the organizers, and they do not decide the program.</p>
+<ul class="mb-6 list-disc space-y-1 pl-6">
+  <li>Swipe right, or press the right arrow, for "I'd go".</li>
+  <li>Swipe left, or press the left arrow, for "Not for me".</li>
+  <li>Swipe up, or press the up arrow, for "Can't miss it". You get a few of these.</li>
+  <li>Skip any talk, and undo your last vote whenever you like.</li>
+</ul>
+<form method="post" action="/start">
+  <button type="submit" class="min-h-11 min-w-11 rounded-lg bg-orange px-6 py-3 font-bold text-ink">Start</button>
+</form>
+{% endblock %}

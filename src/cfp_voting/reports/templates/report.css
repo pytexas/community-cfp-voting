@@ -1,0 +1,130 @@
+/* The print stylesheet for the PDF report. Edit this file to change how the report looks. */
+
+@font-face {
+  font-family: "Inter";
+  font-weight: 400;
+  src: url("../../static/generated/inter-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-weight: 700;
+  src: url("../../static/generated/inter-700.woff2") format("woff2");
+}
+
+@page {
+  size: Letter;
+  margin: 0.8in 0.7in 0.9in;
+
+  @bottom-left {
+    content: "PyTexas 2027 Community Voting Results";
+    font: 8pt "Inter", sans-serif;
+    color: #675e55;
+  }
+
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font: 8pt "Inter", sans-serif;
+    color: #675e55;
+  }
+}
+
+html {
+  font: 9.5pt/1.45 "Inter", sans-serif;
+  color: #2b2520;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 14pt;
+  padding-bottom: 12pt;
+  border-bottom: 3pt solid #f79227;
+}
+
+header img {
+  height: 54pt;
+}
+
+h1 {
+  margin: 0;
+  font-size: 20pt;
+  line-height: 1.15;
+  color: #4f5a44;
+}
+
+h2 {
+  margin: 22pt 0 8pt;
+  font-size: 13pt;
+  color: #4f5a44;
+  break-after: avoid;
+}
+
+dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8pt 28pt;
+  margin: 0 0 10pt;
+}
+
+dt {
+  font-size: 8pt;
+  color: #675e55;
+}
+
+dd {
+  margin: 0;
+}
+
+.numbers dd {
+  font-size: 18pt;
+  font-weight: 700;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.5pt;
+}
+
+th {
+  padding: 4pt 5pt;
+  border-bottom: 1.5pt solid #4f5a44;
+  text-align: left;
+  vertical-align: bottom;
+}
+
+td {
+  padding: 3.5pt 5pt;
+  border-bottom: 0.5pt solid #bdb5a8;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+tr {
+  break-inside: avoid;
+}
+
+.count {
+  width: 38pt;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rank {
+  width: 30pt;
+}
+
+.code {
+  width: 52pt;
+  white-space: nowrap;
+}
+
+.ranking {
+  break-before: page;
+}
+
+p {
+  max-width: 34em;
+  margin: 0 0 8pt;
+}

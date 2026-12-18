@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+{% macro talk_table(talks, table_id) %}
+<table id="{{ table_id }}">
+  <thead>
+    <tr>
+      <th class="rank">Rank</th>
+      <th class="code">Code</th>
+      <th>Title</th>
+      <th class="count">Can't miss it</th>
+      <th class="count">I'd go</th>
+      <th class="count">Not for me</th>
+      <th class="count">Skipped</th>
+      <th class="count">Share who'd go</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for talk in talks %}
+    <tr>
+      <td class="rank">{{ talk.rank }}</td>
+      <td class="code">{{ talk.code }}</td>
+      <td>{{ talk.title }}</td>
+      <td class="count">{{ talk.cant_miss_it }}</td>
+      <td class="count">{{ talk.would_go }}</td>
+      <td class="count">{{ talk.not_for_me }}</td>
+      <td class="count">{{ talk.skipped }}</td>
+      <td class="count">{% if talk.votes %}{{ "%.0f"|format(talk.share * 100) }}%{% else %}-{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+<header>
+  <img src="../../static/pytexas2027_logo.svg" alt="PyTexas 2027">
+  <h1>{{ title }}</h1>
+</header>
+
+<section>
+  <h2>Summary</h2>
+  <dl class="facts">
+    <div><dt>Generated</dt><dd>{{ generated }}</dd></div>
+    <div><dt>Voting opened</dt><dd>{{ opens }}</dd></div>
+    <div><dt>Voting closed</dt><dd>{{ closes }}</dd></div>
+    <div><dt>Votes from flagged voters</dt><dd>{% if results.include_flagged %}Included{% else %}Left out{% endif %}</dd></div>
+  </dl>
+  <dl class="numbers">
+    <div><dt>Voters</dt><dd>{{ results.totals.voters }}</dd></div>
+    <div><dt>Votes</dt><dd>{{ results.totals.votes }}</dd></div>
+    <div><dt>Votes per talk</dt><dd>{{ "%.2f"|format(results.totals.votes_per_talk) }}</dd></div>
+    <div><dt>Flagged voters</dt><dd>{{ flagged_total }}</dd></div>
+  </dl>
+</section>
+
+<section>
+  <h2>Top 25</h2>
+  {{ talk_table(top, "top-table") }}
+</section>
+
+<section>
+  <h2>Community Questions</h2>
+  {% if results.questions %}
+  <table id="question-table">
+    <thead>
+      <tr><th>Question</th><th class="count">Yes</th><th class="count">No</th><th class="count">Super yes</th></tr>
+    </thead>
+    <tbody>
+      {% for question in results.questions %}
+      <tr>
+        <td>{{ question.text }}</td>
+        <td class="count">{{ question.yes }}</td>
+        <td class="count">{{ question.no }}</td>
+        <td class="count">{{ question.super_yes }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No community questions were asked.</p>
+  {% endif %}
+</section>
+
+<section class="ranking">
+  <h2>Full Ranking</h2>
+  {{ talk_table(results.talks, "ranking-table") }}
+</section>
+
+<section>
+  <h2>How to Read This</h2>
+  <p>{{ explanation }}</p>
+  <p>The results are one data point and do not decide the program.</p>
+</section>
+</body>
+</html>

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}PyTexas 2027 Community Voting{% endblock %}</title>
+  <link rel="stylesheet" href="/static/generated/app.css">
+  {% block head %}{% endblock %}
+</head>
+<body class="min-h-screen bg-(--page-background) font-sans text-(--page-text)">
+  {% block body %}
+  <main class="mx-auto max-w-xl p-6">
+    <img src="/static/pytexas2027_logo.svg" alt="PyTexas 2027" class="mb-6 h-12">
+    {% block content %}{% endblock %}
+    <footer class="mt-8 text-sm">
+      <a href="/privacy" class="underline">Privacy</a>
+    </footer>
+  </main>
+  {% endblock %}
+</body>
+</html>

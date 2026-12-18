@@ -1,3 +1,10 @@
+# Project specific
+data/*
+.ai-sessions/*
+!.ai-sessions/decisions.md
+commit-msg.md
+goal.md
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -221,3 +228,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# App
+src/cfp_voting/static/generated/
+*.sqlite3
+*.sqlite3-*
+.tools/
+backups/
