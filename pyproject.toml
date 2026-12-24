@@ -24,7 +24,7 @@ dev = [
     "pytest-cov",
     "pytest-playwright>=0.10.0",
     "httpx2>=2.18.1",
-    "pypdf>=7.4.0",
+    "pypdf>=7.4.2",
     "httpx>=0.29.0",
     "pytest-xdist>=3.9.0",
 ]
